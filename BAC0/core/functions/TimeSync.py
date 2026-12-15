@@ -32,8 +32,9 @@ from ..io.IOExceptions import ApplicationNotStarted
 
 def _build_datetime(UTC=False):
     if UTC:
-        _d = dt.datetime.utcnow().date()
-        _t = dt.datetime.utcnow().time()
+        _now = dt.datetime.now(dt.timezone.utc)
+        _d = _now.date()
+        _t = _now.time()
         _date = Date((_d.year - 1900, _d.month, _d.day, _d.isoweekday()))
         _time = Time(
             (
