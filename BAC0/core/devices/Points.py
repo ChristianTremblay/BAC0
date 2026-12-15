@@ -9,6 +9,7 @@ Points.py - Definition of points so operations on Read results are more convenie
 """
 
 import asyncio
+import inspect
 import typing as t
 from collections import namedtuple
 
@@ -1529,7 +1530,7 @@ class COVPointSubscription:
                                 f"Calling callback for {self.point.properties.name}",
                                 level="debug",
                             )
-                            if asyncio.iscoroutinefunction(self.callback):
+                            if inspect.iscoroutinefunction(self.callback):
                                 await self.callback(
                                     property_identifier=property_identifier,
                                     property_value=property_value,
