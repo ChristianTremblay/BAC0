@@ -27,11 +27,6 @@ class Discover:
         global_broadcast: bool = False,
         reset: bool = False,
     ) -> None:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
         asyncio.create_task(
             self._discover(
                 networks=networks,

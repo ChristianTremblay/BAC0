@@ -633,7 +633,7 @@ class DeviceConnected(Device):
             device['point_name'] = value
         """
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             loop.create_task(self._findPoint(point_name)._set(value))
         except WritePropertyException as ve:
             self.log(f"{ve}", level="error")
