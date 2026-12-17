@@ -36,7 +36,7 @@ jobs:
         pip install pytest-cov
         pip install pytest-asyncio
         pip install coveralls
-        pip install bacpypes3
+        pip install "bacpypes3>=0.1.0"
         pip install .
     - name: Print Python version and installed packages
       run: |
