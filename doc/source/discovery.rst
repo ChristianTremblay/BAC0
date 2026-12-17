@@ -219,6 +219,7 @@ and same UDP port at once (BAC0 raises an ``InitializationError``). Options:
 
 - Start the second instance on port 47809. This avoids the bind conflict and both instances can run.
 - Important: in BACnet/IP, a different UDP port is considered a different BACnet network. Broadcast-based discovery will not cross ports. You must reference the remote device using its explicit ip:port.
+- The same applies to the I-Am BAC0 sends when it starts: an instance on port 47809 broadcasts it to UDP/47809 (ex. ``192.168.1.255:47809``), so devices listening on 47808 don't receive it. Wireshark only decodes UDP/47808 as BACnet by default; use *Decode As... > BVLC* to see the traffic on another port.
 
 You can specify a port in two ways:
 

@@ -12,7 +12,6 @@ and allow communication with other devices.
 """
 
 import asyncio
-import inspect
 import typing as t
 
 # --- standard Python modules ---
@@ -244,19 +243,20 @@ class Lite(
 
         self.i_am()
 
-    def i_am(self):
+    def i_am(self, address=None) -> asyncio.Task:
+        """
+        Send an I-Am (global broadcast by default). Returns the task, so it
+        can be awaited.
+        """
         loop = asyncio.get_running_loop()
-        loop.create_task(self._i_am())
+        return loop.create_task(self._i_am(address=address))
 
-    async def _i_am(self) -> None:
-        while self.this_application.app is None or not inspect.iscoroutinefunction(
-            self.this_application.app.i_am
-        ):
-            await asyncio.sleep(0.01)
-        _this_application: BAC0Application = self.this_application
-        _app: Application = _this_application.app
-
-        _res = await self.this_application.app.i_am()
+    async def _i_am(self, address=None) -> None:
+        # bacpypes3's Application.i_am() is a regular function: it queues the
+        # request and the IPv4 layer waits for the socket to be bound before
+        # sending, so there is nothing to wait for here.
+        _app: Application = self.this_application.app
+        _app.i_am(address=address)
         self._initialized = True
 
     def create_save_to_influxdb_task(self, delay: int = 60) -> None:
