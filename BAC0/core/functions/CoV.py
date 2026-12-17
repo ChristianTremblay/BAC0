@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import typing as t
 from asyncio import Task
 from typing import Tuple
@@ -70,7 +71,7 @@ class COVSubscription:
                             self._lite._log.debug(
                                 f"Calling callback for {property_identifier}"
                             )
-                            if asyncio.iscoroutinefunction(self.callback):
+                            if inspect.iscoroutinefunction(self.callback):
                                 asyncio.create_task(
                                     self.callback(
                                         property_identifier=property_identifier,

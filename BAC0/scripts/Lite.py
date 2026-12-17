@@ -12,6 +12,7 @@ and allow communication with other devices.
 """
 
 import asyncio
+import inspect
 import typing as t
 
 # --- standard Python modules ---
@@ -216,7 +217,7 @@ class Lite(
         loop.create_task(self._i_am())
 
     async def _i_am(self) -> None:
-        while self.this_application.app is None or not asyncio.iscoroutinefunction(
+        while self.this_application.app is None or not inspect.iscoroutinefunction(
             self.this_application.app.i_am
         ):
             await asyncio.sleep(0.01)

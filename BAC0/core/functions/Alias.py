@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple, Union
 from bacpypes3.app import Application
 from bacpypes3.netservice import RouterEntryStatus
 from bacpypes3.pdu import Address, GlobalBroadcast
+from bacpypes3.primitivedata import ObjectIdentifier
 
 from BAC0.core.app.asyncApp import BAC0Application
 
@@ -209,8 +210,10 @@ class Alias:
 
             bacnet.whohas(object_name='SomeDevice')
         """
+        # bacpypes3 compares the identifier with each I-Have's, and a string
+        # never equals an ObjectIdentifier
         _ihave = await self.this_application.app.who_has(
-            object_identifier=object_id,
+            object_identifier=ObjectIdentifier(object_id) if object_id else None,
             object_name=object_name,
             low_limit=low_limit,
             high_limit=high_limit,

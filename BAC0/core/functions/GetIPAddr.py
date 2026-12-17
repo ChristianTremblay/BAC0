@@ -97,11 +97,10 @@ class HostIP:
 
         :returns: IP Adress as String
         """
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            s.connect(("google.com", 443))
-            addr = s.getsockname()[0]
-            s.close()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("google.com", 443))
+                addr = s.getsockname()[0]
         except socket.error:
             raise NetworkInterfaceException(
                 "Impossible to retrieve IP, please provide one manually"
@@ -177,25 +176,24 @@ class HostIP:
         elif platform.system() == "Linux":
             import fcntl
 
-            def get_interface_info(ifname):
-                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                return fcntl.ioctl(
-                    s.fileno(),
-                    0x891B,  # SIOCGIFNETMASK
-                    struct.pack("256s", ifname[:15].encode("utf-8")),
-                )
+            def get_interface_info(ifname, request):
+                # The socket is only a handle for the ioctl, so is closed after it
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    return fcntl.ioctl(
+                        s.fileno(),
+                        request,
+                        struct.pack("256s", ifname[:15].encode("utf-8")),
+                    )
 
             try:
                 interfaces = socket.if_nameindex()
                 for ifindex, ifname in interfaces:
                     try:
-                        netmask = socket.inet_ntoa(get_interface_info(ifname)[20:24])
+                        netmask = socket.inet_ntoa(
+                            get_interface_info(ifname, 0x891B)[20:24]  # SIOCGIFNETMASK
+                        )
                         ip_address = socket.inet_ntoa(
-                            fcntl.ioctl(
-                                socket.socket(socket.AF_INET, socket.SOCK_DGRAM),
-                                0x8915,  # SIOCGIFADDR
-                                struct.pack("256s", ifname[:15].encode("utf-8")),
-                            )[20:24]
+                            get_interface_info(ifname, 0x8915)[20:24]  # SIOCGIFADDR
                         )
                         if ip is None or ip_address == ip:
                             return netmask

@@ -8,7 +8,7 @@ async def test_WhoHas(network_and_devices):
     loop, bacnet, device_app, device30_app, test_device, test_device_30 = (
         network_and_devices
     )
-    response = bacnet.whohas(
+    response = await bacnet.whohas(
         "analogInput:0", destination="{}".format(test_device.properties.address)
     )
     assert response

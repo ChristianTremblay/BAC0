@@ -8,7 +8,7 @@
 DoOnce.py - execute a task once
 """
 
-import asyncio
+import inspect
 from typing import Callable, Optional
 from ..core.utils.notes import note_and_log
 from .TaskManager import OneShotTask
@@ -36,7 +36,7 @@ class DoOnce(OneShotTask):
         super().__init__(fn, args)
 
     async def task(self):
-        if asyncio.iscoroutinefunction(self.fn):
+        if inspect.iscoroutinefunction(self.fn):
             self._log.debug(f"Running {self.name} with args {self.args}")
             await self.fn(self.args)
         else:
