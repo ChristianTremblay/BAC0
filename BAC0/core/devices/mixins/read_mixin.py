@@ -10,6 +10,8 @@ read_mixin.py - Add ReadProperty and ReadPropertyMultiple to a device
 # --- standard Python modules ---
 import typing as t
 
+from bacpypes3.basetypes import ErrorType
+
 # --- this application's modules ---
 from ....tasks.Poll import DeviceFastPoll, DeviceNormalPoll
 from ...io.IOExceptions import (
@@ -30,6 +32,13 @@ from ..Trends import TrendLog
 
 
 # Requests processing
+
+
+def _is_error(value) -> bool:
+    """True when a ReadPropertyMultiple result is an error instead of a value."""
+    return value is None or isinstance(value, ErrorType)
+
+
 def retrieve_type(obj_list, point_type_key):
     for point_type, point_address in obj_list:
         if point_type_key in str(point_type):
@@ -330,6 +339,9 @@ class RPMObjectsProcessing:
                     try:
                         _inactive = point_infos[_find_propid_index("inactiveText")]
                         _active = point_infos[_find_propid_index("activeText")]
+                        if _is_error(_inactive) or _is_error(_active):
+                            # Optional properties: the device answered with an error
+                            raise KeyError("inactiveText/activeText")
                         point_units_state = (_inactive, _active)
                     except KeyError:
                         if obj_type == "binary":

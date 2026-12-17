@@ -52,7 +52,8 @@ Found devices are stored in ``bacnet.discoveredDevices``, a dict keyed by device
 Devices table
 .............
 BAC0 also provides a helper that reads the name and vendor of each discovered device and
-prints a table (network, name, address, device instance, vendor). It performs extra reads,
+prints a table (device instance, name, address, network, vendor), sorted by device
+instance. Devices on the local network show ``local`` as network. It performs extra reads,
 so it may be slow on large networks. The table is printed only when the ``rich`` package is
 installed. ::
 

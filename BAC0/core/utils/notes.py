@@ -7,7 +7,6 @@ Goal is to be able to access quickly to important informations for
 the web interface.
 """
 
-import inspect
 import logging
 import os
 import sys
@@ -28,6 +27,23 @@ RICH, rich = rich_if_available()
 if RICH:
     from rich.logging import RichHandler
     from rich.console import Console  # Use Console bound to desired stream
+
+    # One console per stream, shared by every BAC0 logger (and by tables
+    # printed by BAC0), so output is not interleaved by competing consoles.
+    STDOUT_CONSOLE = Console(file=sys.stdout)
+    STDERR_CONSOLE = Console(file=sys.stderr)
+
+    def _rich_handler(console: "Console") -> logging.Handler:
+        handler = RichHandler(
+            console=console,
+            log_time_format="%H:%M:%S",
+            omit_repeated_times=True,
+            rich_tracebacks=True,
+            markup=False,
+        )
+        # RichHandler draws time, level and caller itself: message only.
+        handler.setFormatter(logging.Formatter("{message}", style="{"))
+        return handler
 
 # Consistent handler names
 FILE_HANDLER_NAME = "file_handler"
@@ -241,21 +257,25 @@ def note_and_log(cls):
     cls._log.propagate = False
 
     # Console Handler
+    # Plain-text format (file, and console without rich). The logger name and
+    # caller location replace the old "module | class | module" message prefix.
+    formatter = logging.Formatter(
+        "{asctime} - {levelname:<8}| {name} | {module}:{lineno} | {message}",
+        style="{",
+    )
     if RICH:
-        # Keep stderr handler on stderr
-        ch: logging.Handler = RichHandler(console=Console(file=sys.stderr))
-        # Bind stdout handler to stdout
-        ch2: logging.Handler = RichHandler(console=Console(file=sys.stdout))
+        ch: logging.Handler = _rich_handler(STDERR_CONSOLE)
+        ch2: logging.Handler = _rich_handler(STDOUT_CONSOLE)
     else:
         ch = logging.StreamHandler(sys.stderr)
         ch2 = logging.StreamHandler(sys.stdout)
+        ch.setFormatter(formatter)
+        ch2.setFormatter(formatter)
 
     ch.set_name(STDERR_HANDLER_NAME)
     ch.setLevel(logging.CRITICAL)
     ch2.set_name(STDOUT_HANDLER_NAME)
     ch2.setLevel(console_level)
-
-    formatter = logging.Formatter("{asctime} - {levelname:<8}| {message}", style="{")
 
     # File Handler (rotating, UTF-8, delayed open)
     _PERMISSION_TO_WRITE = True
@@ -275,8 +295,6 @@ def note_and_log(cls):
     except OSError:
         _PERMISSION_TO_WRITE = False
 
-    ch.setFormatter(formatter)
-    ch2.setFormatter(formatter)
     # Add handlers the first time only...
     if not len(cls._log.handlers):
         if _PERMISSION_TO_WRITE:
@@ -305,7 +323,7 @@ def note_and_log(cls):
             cls._log.debug(f"{args!r}")
             cls._log.debug("=" * width)
 
-    def log(self, note, *, level: t.Union[str, int] = logging.DEBUG):
+    def log(self, note, *, level: t.Union[str, int] = logging.DEBUG, _stacklevel=2):
         """
         Add a log entry...no note
         """
@@ -313,14 +331,9 @@ def note_and_log(cls):
             raise ValueError("Provide something to log")
         if isinstance(level, str):
             level = convert_level(level)
-        if level == logging.INFO:
-            note = f"{note}"
-        else:
-            caller_frame = inspect.stack()[1]
-            module = inspect.getmodule(caller_frame[0])
-            module_name = module.__name__ if module else "unknown"
-            note = f"{cls.logname} | {module_name} | {note}"
-        cls._log.log(level, note)
+        # stacklevel makes the record point at the caller of log()/note(),
+        # not at this wrapper, so handlers show the real file and line.
+        cls._log.log(level, note, stacklevel=_stacklevel)
 
     def note(self, note, *, level=logging.INFO, log=True):
         """
@@ -332,11 +345,10 @@ def note_and_log(cls):
         """
         if not note:
             raise ValueError("Provide something to log")
-        note = f"{cls.logname} | {note}"
         cls._notes.timestamp.append(datetime.now().astimezone())
-        cls._notes.notes.append(note)
+        cls._notes.notes.append(f"{cls.logname} | {note}")
         if log:
-            self.log(note, level=level)
+            self.log(note, level=level, _stacklevel=3)
 
     @property
     def notes(self):

@@ -106,6 +106,30 @@ Example::
     mycontroller.binary_states
     mycontroller.multi_states
 
+.. _display-points:
+
+Display a controller and its points
+-----------------------------------
+With the ``rich`` package installed, a controller and its points display nicely in the
+REPL, or with ``rich.print`` in a script. Only the values BAC0 already has are shown (last
+value read); nothing is read on the network. ::
+
+    from rich import print
+
+    print(mycontroller)          # summary: state, device ID, address, polling, point counts
+    print(mycontroller.points)   # table: object, name, value, units / state, flags, description
+    print(mycontroller['ZN-T'])  # one line: Controller/ZN-T : 21.50 degrees-celsius
+
+In the REPL, typing ``mycontroller`` or ``mycontroller.points`` gives the same output (see
+:ref:`rich-repl`). The built-in ``print()`` keeps the plain text (``repr``).
+
+The Flags column shows the status flags received by COV (``ALM`` in alarm, ``FLT`` fault,
+``OVR`` overridden, ``OOS`` out of service), plus ``OVR`` when BAC0 saw an override and
+``SIM`` for a simulated point. Status flags are only known for points with a COV
+subscription.
+
+``mycontroller.points`` is still a ``list``.
+
 Get a point
 -----------
 Use bracket syntax with the point name. This returns the point object, without reading the

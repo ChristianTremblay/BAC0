@@ -52,12 +52,31 @@ The log file is ``~/.BAC0/BAC0.log`` (in your user folder). It rotates at 5 MB a
 3 old files (``BAC0.log.1`` to ``BAC0.log.3``).
 It will contain warnings by default until you change the level.
 
-Each line has the format ``date time - LEVEL | message`` ::
+Each line has the format ``date time - LEVEL | logger | module:line | message`` ::
 
-    2026-03-12 09:14:02,118 - INFO    | Starting Asynchronous BAC0 version 2026.xx.xx (Lite)
-    2026-03-12 09:14:02,119 - INFO    | Using bacpypes3 version 0.x.x
-    2026-03-12 09:14:02,190 - INFO    | Device instance (id) : 3056544
-    2026-03-12 09:14:10,402 - INFO    | Changing 5004 state to RPMDeviceConnected'>
-    2026-03-12 09:14:12,871 - INFO    | Device 5004:[Controller] found... building points list
+    2026-03-12 09:14:02,118 - INFO    | BAC0_Root.BAC0.scripts.Lite.Lite | Lite:130 | Starting Asynchronous BAC0 version 2026.xx.xx (Lite)
+    2026-03-12 09:14:02,190 - INFO    | BAC0_Root.BAC0.scripts.Lite.Lite | Lite:217 | Device instance (id) : 3056544
+    2026-03-12 09:14:10,402 - INFO    | BAC0_Root.BAC0.core.devices.Device.Device | Device:197 | Changing 5004 state to RPMDeviceConnected
+    2026-03-12 09:14:12,871 - INFO    | BAC0_Root.BAC0.core.devices.Device.Device | Device:545 | Device 5004:[Controller] found... building points list
 
-Messages at a level other than INFO start with the class and module that wrote them.
+The logger is named after the class that wrote the message; ``module:line`` is where it
+was written.
+
+Console
+--------
+When `rich <https://github.com/Textualize/rich>`_ is installed, the console uses it: time,
+colored level, message, and the ``file:line`` that wrote it on the right. Without rich, the
+console uses the same format as the file.
+
+.. _rich-repl:
+
+Rich in the REPL
+----------------
+When rich is installed, importing BAC0 also installs rich's pretty printer in the Python
+REPL (``rich.pretty.install()``): results are colored, and controllers and their points
+show as a panel and a table (see :ref:`display-points`). It changes how *every* result is
+displayed in that session, not only BAC0 objects.
+
+To keep the standard REPL, set ``BAC0_RICH_REPL=false`` (also ``0``, ``no`` or ``off``) in
+the environment or in your ``.env`` file. The default is ``true``. Logs keep using rich
+either way.

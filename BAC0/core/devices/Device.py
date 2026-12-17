@@ -35,6 +35,7 @@ from ..io.IOExceptions import (
     WritePropertyException,
     WrongParameter,
 )
+from ..utils import display
 from ..utils.lookfordependency import pandas_if_available
 from ..utils.notes import note_and_log
 from .mixins.read_mixin import ReadProperty, ReadPropertyMultiple
@@ -195,7 +196,7 @@ class Device(SQLMixin):
         :return: None
         """
         self.log(
-            f"Changing {self.properties.device_id} state to {str(newstate).split('.')[-1]}",
+            f"Changing {self.properties.device_id} state to {newstate.__name__}",
             level="info",
         )
         self.__class__ = newstate
@@ -270,6 +271,21 @@ class Device(SQLMixin):
     def __contains__(self, value: str) -> bool:
         "When using in..."
         raise NotImplementedError()
+
+    @property
+    def points(self) -> "display.PointList":
+        """
+        The points of the device. A list; in a rich console it shows as a table.
+        """
+        return self._points
+
+    @points.setter
+    def points(self, value) -> None:
+        self._points = display.PointList(value)
+
+    def __rich__(self):
+        """Summary panel of the device (rich console or REPL)."""
+        return display.device_panel(self)
 
     @property
     def points_name(self) -> List[str]:

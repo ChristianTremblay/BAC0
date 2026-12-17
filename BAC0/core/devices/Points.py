@@ -33,6 +33,7 @@ from ..io.IOExceptions import (
     UnknownPropertyError,
     WritePropertyException,
 )
+from ..utils import display
 from ..utils.lookfordependency import pandas_if_available
 from ..utils.notes import note_and_log
 
@@ -358,6 +359,19 @@ class Point:
     @property
     def status(self):
         return self.properties.status_flags
+
+    def _rich_value(self):
+        """
+        (value as rich Text, units or state text) for display. Uses the last
+        value read: no network request.
+        """
+        val = self.lastValue
+        if val is None:
+            return display.Text(display.NO_VALUE, style="dim"), None
+        return display.Text(str(val)), self.units
+
+    def __rich__(self):
+        return display.point_line(self)
 
     async def __getitem__(self, key):
         """
@@ -779,6 +793,16 @@ class NumericPoint(Point):
             except Exception as error:
                 raise WritePropertyException(f"Problem writing to device : {error}")
 
+    def _rich_value(self):
+        val = self.lastValue
+        units = self.properties.units_state
+        if val is None:
+            return display.Text(display.NO_VALUE, style="dim"), units
+        try:
+            return display.Text(f"{float(val):.2f}", style="bold cyan"), units
+        except (TypeError, ValueError):
+            return display.Text(str(val)), units
+
     def __repr__(self):
         val = self.lastValue if self.lastValue is not None else float("nan")
         return f"{self.properties.device.properties.name}/{self.properties.name} : {val:.2f} {self.properties.units_state}"
@@ -926,6 +950,17 @@ class BooleanPoint(Point):
         except (Exception, ValueError) as error:
             raise WritePropertyException(f"Problem writing to device : {error}")
 
+    def _rich_value(self):
+        val = self._boolValue
+        if val is None:
+            return display.Text(display.NO_VALUE, style="dim"), None
+        try:
+            state = self.properties.units_state[1 if val else 0]
+        except (TypeError, IndexError):
+            state = None
+        style = "bold green" if val else "bright_black"
+        return display.Text(str(val), style=style), state
+
     def __repr__(self):
         val = self._boolValue if self._boolValue is not None else "NaN"
         return (
@@ -1065,6 +1100,18 @@ class EnumPoint(Point):
         except (Exception, ValueError) as error:
             raise WritePropertyException(f"Problem writing to device : {error}")
 
+    def _rich_value(self):
+        if self.lastValue is None:
+            return display.Text(display.NO_VALUE, style="dim"), None
+        state = self._enumValue
+        try:
+            index = str(self.lastValue).split(":")[0].strip()
+        except (AttributeError, IndexError):
+            index = ""
+        total = len(self.properties.units_state or [])
+        position = f"state {index}/{total}" if index and total else None
+        return display.Text(str(state), style="bold yellow"), position
+
     def __repr__(self):
         val = self._enumValue if self._enumValue is not None else "NaN"
         return (
@@ -1137,6 +1184,11 @@ class StringPoint(Point):
                 raise ValueError("Value must be string or CharacterString")
         except (Exception, ValueError) as error:
             raise WritePropertyException(f"Problem writing to device : {error}")
+
+    def _rich_value(self):
+        if self.lastValue is None:
+            return display.Text(display.NO_VALUE, style="dim"), None
+        return display.Text(f'"{self.lastValue}"', style="green"), None
 
     def __repr__(self):
         val = self.lastValue if self.lastValue is not None else "NaN"

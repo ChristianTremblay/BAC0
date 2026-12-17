@@ -58,6 +58,7 @@ from ..core.utils.lookfordependency import influxdb_if_available, rich_if_availa
 
 # from ..core.io.asynchronous.Write import WriteProperty
 from ..core.utils.env import connect_args_from_env
+from ..core.utils.display import devices_table, get_console, install_rich_repl
 from ..core.utils.notes import note_and_log
 from ..infos import __version__ as version
 
@@ -68,12 +69,9 @@ from ..tasks.TaskManager import Task
 from ..db.influxdb import InfluxDB
 
 RICH, rich = rich_if_available()
-if RICH:
-    from rich import pretty
-    from rich.console import Console
-    from rich.table import Table
 
-    pretty.install()
+# Pretty REPL output with rich, unless BAC0_RICH_REPL=false
+install_rich_repl()
 
 INFLUXDB = False
 
@@ -430,23 +428,7 @@ class Lite(
                     continue
                 lst.append((str(deviceName), str(vendorName), instance, device_address, network_number))
             if RICH:
-                console = Console()
-                table = Table(show_header=True, header_style="bold magenta")
-                table.add_column("Network_number")
-                table.add_column("Device Name")
-                table.add_column("Address")
-                table.add_column("Device Instance")
-                table.add_column("Vendor Name")
-                for each in lst:
-                    deviceName, vendorName, devId, device_address, network_number = each
-                    table.add_row(
-                        f"{network_number}",
-                        f"{deviceName}",
-                        f"{device_address}",
-                        f"{devId}",
-                        f"{vendorName}",
-                    )
-                console.print(table)
+                get_console().print(devices_table(lst))
         if _return_list:
             return lst
         return []

@@ -150,8 +150,8 @@ class ObjectFactory(object):
                 self.objects[objectName]._cov_criteria = criteria_type_map[objectType.objectType]
             except KeyError:
                 self.log(
-                    f"Object {objectType} does not support COV, skipping criteria assignment",
-                    level="warning",
+                    f"{objectType.__name__} does not support COV, skipping criteria assignment",
+                    level="debug",
                 )
 
     def validate_instance(self, objectType, instance):

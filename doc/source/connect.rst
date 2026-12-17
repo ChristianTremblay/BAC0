@@ -188,6 +188,9 @@ Variable               start() argument        Example / notes
 ``BAC0_OBJECTNAME``    ``localObjName``        ``BAC0``
 ``BAC0_BACKUP_FOLDER`` (device backups)        Where ``device.save()`` writes its .db/.bin files.
                                                Default: ``~/.BAC0/devices_backup``
+``BAC0_RICH_REPL``     (console)               ``false`` to keep the standard Python REPL when
+                                               rich is installed. Default: ``true``
+                                               (see :ref:`rich-repl`)
 ====================== ======================= ===================================================
 
 Example ``.env`` for a foreign device registration::
