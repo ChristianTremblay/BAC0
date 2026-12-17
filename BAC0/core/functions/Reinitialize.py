@@ -8,10 +8,7 @@
 Reinitialize.py - creation of ReinitializeDeviceRequest
 
 """
-from bacpypes3.apdu import (
-    ReinitializeDeviceRequest,
-    ReinitializeDeviceRequestReinitializedStateOfDevice,
-)
+from bacpypes3.apdu import ReinitializeDeviceRequest
 
 
 # --- 3rd party modules ---
@@ -47,7 +44,7 @@ class Reinitialize:
         # build a request
         request = ReinitializeDeviceRequest()
         request.reinitializedStateOfDevice = getattr(
-            ReinitializeDeviceRequestReinitializedStateOfDevice, state
+            ReinitializeDeviceRequest.ReinitializedStateOfDevice, state
         )
         request.pduDestination = Address(address)
         request.password = CharacterString(password)

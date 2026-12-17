@@ -35,7 +35,7 @@ System Stopped Test Code::
 
     mycontroller['OCC-SCHEDULE'] = Unoccupied
     time.sleep(10)
-    assert mycontroller['SF-C'] == False
+    assert mycontroller['SF-C'] is False
     assert mycontroller['MAD-O'] == 0
     assert mycontroller['RH-O'] == 0
 

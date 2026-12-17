@@ -1,3 +1,4 @@
+import warnings
 from collections import namedtuple
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -20,6 +21,13 @@ from ...utils.lookfordependency import pandas_if_available
 PANDAS = pandas_if_available()[0]
 
 
+# BACpypes3 0.1.0 renamed some LogRecordLogDatum choices to match the standard
+_LEGACY_LOGDATUM_NAMES = {
+    "enumValue": "enumeratedValue",
+    "signedValue": "integerValue",
+}
+
+
 Record = namedtuple(
     "Record", "timestamp value statusFlags sequencenumber interval trendFlag logEvent"
 )
@@ -39,6 +47,14 @@ class LocalTrendLog(object):
         self.data: List[Record] = []
         self.bufferSize: int = 250
         self.statusFlags = StatusFlags([0, 0, 0, 0])
+        if datatype in _LEGACY_LOGDATUM_NAMES:
+            new_name = _LEGACY_LOGDATUM_NAMES[datatype]
+            warnings.warn(
+                f"trendLog_datatype '{datatype}' is deprecated, use '{new_name}'",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            datatype = new_name
         self.datatype = datatype
 
     @staticmethod

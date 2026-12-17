@@ -6,6 +6,8 @@ Test Bacnet communication with another device
 """
 
 import asyncio
+import os
+import sys
 
 import pytest_asyncio
 
@@ -76,6 +78,23 @@ def add_points(qty_per_type, device):
     _new_objects.add_objects_to_application(device)
 
 
+def _test_ip() -> str:
+    """
+    IP/mask used by the test devices.
+
+    Set BAC0_TEST_IP (ex. "192.168.1.10/24") to override. macOS refuses to
+    bind the loopback broadcast address, so use the host LAN IP there.
+    """
+    ip = os.getenv("BAC0_TEST_IP")
+    if ip:
+        return ip
+    if sys.platform == "darwin":
+        from BAC0.core.functions.GetIPAddr import HostIP
+
+        return HostIP().ip_address_subnet
+    return "127.0.0.1/24"
+
+
 @pytest_asyncio.fixture(scope="session")
 async def network_and_devices():
     global loop
@@ -86,10 +105,7 @@ async def network_and_devices():
     global test_device_30
     BAC0.log_level("debug")
     loop = asyncio.get_running_loop()
-    # ip = os.getenv('RUNNER_IP')
-    # if ip is not None:
-    #    ip = f"{ip}/24"
-    ip = "127.0.0.1/24"
+    ip = _test_ip()
     async with BAC0.start(ip=ip, localObjName="bacnet") as bacnet:
         # while bacnet._initialized is False:
         # await asyncio.sleep(1)

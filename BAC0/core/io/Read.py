@@ -329,6 +329,14 @@ class ReadProperty:
                 property_array_index,
                 property_value,
             ) in response:
+                # BACpypes3 >= 0.2.0 returns the decoding error in place of a
+                # value it cannot decode instead of failing the whole request
+                if isinstance(property_value, Exception):
+                    self.log(
+                        f"Cannot decode {object_identifier} {property_identifier}: {property_value}",
+                        level="warning",
+                    )
+                    property_value = None
                 self._log.debug(
                     "{!r:<20} {!r:<20} {!r:<30} {!r:<20}".format(
                         property_identifier,

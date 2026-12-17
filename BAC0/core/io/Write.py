@@ -294,7 +294,7 @@ class WriteProperty:
                     PropertyValue(
                         propertyIdentifier=prop_id,
                         propertyArrayIndex=indx,
-                        value=value,
+                        propertyValue=value,
                         priority=priority,
                     )
                 )
@@ -310,7 +310,7 @@ class WriteProperty:
                     PropertyValue(
                         propertyIdentifier=prop_id,
                         propertyArrayIndex=indx,
-                        value=value,
+                        propertyValue=value,
                         priority=priority,
                     )
                 )
@@ -322,7 +322,7 @@ class WriteProperty:
             )
 
         # build a request
-        request = WritePropertyMultipleRequest(listOfWriteAccessSpecs=was)
+        request = WritePropertyMultipleRequest(listOfWriteAccessSpecifications=was)
         request.pduDestination = Address(addr)
 
         self.log(f"{'REQUEST':<20} {request}", level='debug')

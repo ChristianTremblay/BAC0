@@ -52,12 +52,12 @@ Code ::
     def test_stop_fan_and_check_status_is_off(bacnet_network):
         controller['SF-C'] = False
         time.sleep(2)
-        assert controller['SF-S'] == False
+        assert controller['SF-S'] is False
     
     def test_start_fan_and_check_status_is_on(controller):
         controller['SF-C'] = True
         time.sleep(2)
-        assert controller['SF-S'] == True
+        assert controller['SF-S'] is True
 
 Success result
 ..............
