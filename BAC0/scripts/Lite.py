@@ -22,7 +22,6 @@ from bacpypes3.app import Application
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import ObjectIdentifier
 
-from BAC0.core.app.asyncApp import BAC0Application
 from BAC0.scripts.Base import Base
 
 
