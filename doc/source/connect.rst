@@ -130,6 +130,112 @@ To do so, use the syntax::
     async with BAC0.start(ip=my_ip, bbmdAddress=bbmdIP, bbmdTTL=bbmdTTL) as bacnet:
         ...
 
+Configuration with a .env file
+******************************
+
+Instead of hard-coding connection parameters in your scripts, you can store them in a
+``.env`` file. This makes it easy to run the same script on different sites or computers:
+only the ``.env`` file changes.
+
+How it works:
+
+- BAC0 loads the ``.env`` file found in the folder your app is started from (the current
+  working directory) **when BAC0 is imported**. This requires ``python-dotenv``
+  (``pip install python-dotenv``).
+- Variables already defined in the system environment are not overwritten by the ``.env`` file,
+  so you can also set them in your shell, a service definition, a Docker container, etc.
+- Any argument you don't pass to ``start()`` is read from the environment.
+  **An argument passed to start() always wins.**
+
+Available variables:
+
+====================== ======================= ===================================================
+Variable               start() argument        Example / notes
+====================== ======================= ===================================================
+``BAC0_IP``            ``ip``                  ``192.168.1.10/24`` or ``192.168.1.10/24:47809``
+``BAC0_PORT``          ``port``                ``47808``
+``BAC0_MASK``          ``mask``                ``24``
+``BAC0_BBMD_ADDRESS``  ``bbmdAddress``         ``192.168.1.2:47808`` (register as foreign device)
+``BAC0_BBMD_TTL``      ``bbmdTTL``             ``900`` (seconds)
+``BAC0_BDTABLE``       ``bdtable``             ``192.168.1.2/24,10.0.0.1/24`` (comma-separated)
+``BAC0_DEVICEID``      ``deviceId``            ``3056``
+``BAC0_OBJECTNAME``    ``localObjName``        ``BAC0``
+``BAC0_BACKUP_FOLDER`` (device backups)        Where ``device.save()`` writes its .db/.bin files.
+                                               Default: ``~/.BAC0/devices_backup``
+====================== ======================= ===================================================
+
+Example ``.env`` for a foreign device registration::
+
+    BAC0_IP=10.8.0.2/24
+    BAC0_BBMD_ADDRESS=192.168.1.2:47808
+    BAC0_BBMD_TTL=900
+    BAC0_DEVICEID=3056
+    BAC0_OBJECTNAME=BAC0-Site-A
+    BAC0_BACKUP_FOLDER=D:/BAC0/site_a
+
+Then simply::
+
+    async with BAC0.start() as bacnet:
+        ...
+
+The values taken from the environment are written to the log when BAC0 starts
+(``Using from environment : ...``). An invalid value (ex. ``BAC0_PORT=abc``) stops the start
+with an error naming the variable. Empty values are ignored.
+
+A commented template of all the variables is available in the ``.env~`` file at the
+root of the repository: copy it to ``.env`` and uncomment what you need.
+
+.. note::
+    Keep ``.env`` out of version control (it is in BAC0's ``.gitignore``): it often
+    holds site-specific information and secrets (ex. InfluxDB tokens).
+
+The device.json file
+********************
+
+When BAC0 starts, it builds its local BACnet device (the device BAC0 presents on the
+network) from a JSON definition used by bacpypes3:
+
+1. ``json_file`` argument of ``start()``, if given (``BAC0.start(json_file='my_device.json')``)
+2. otherwise ``~/.BAC0/device.json``, if it exists
+3. otherwise the default file bundled with BAC0 (``BAC0/core/app/device.json``)
+
+The log tells you which one is used (``Using JSON Stored in user folder ~/.BAC0`` or
+``Using default JSON configuration file``).
+
+This file matters because it defines everything that is **not** a connection parameter,
+and these properties directly affect how BAC0 communicates:
+
+- ``apdu-timeout`` and ``number-of-apdu-retries``: how long BAC0 waits for an answer and how
+  many times it retries. Slow devices (ex. behind a BACnet/MSTP router) may need a longer timeout.
+- ``apdu-segment-timeout``, ``max-apdu-length-accepted``, ``max-segments-accepted``,
+  ``segmentation-supported``: how large responses (ex. a big ``objectList`` or a
+  read property multiple) are transferred.
+- ``vendor-identifier``, ``vendor-name``, ``model-name``, ``protocol-services-supported``, etc.:
+  what other devices see when they read BAC0's device object.
+
+To customize them, copy the bundled ``device.json`` to ``~/.BAC0/device.json`` and edit it.
+Every BAC0 app started by this user on this computer will use it.
+
+Some values in ``device.json`` are **always replaced** at start, so editing them there has
+no effect: object name, device instance (``object-identifier`` / ``object-list``), IP address,
+subnet mask, UDP port, BACnet/IP mode and BBMD / foreign device settings. Those come from the
+``start()`` arguments, the ``.env`` file or BAC0 defaults.
+
+The ``"BACpypes"`` section of the file (debug, ``cov_lifetime``, ``route_aware``...) and the
+``BACPYPES_*`` environment variables are read only by bacpypes3's own command line tools,
+not by BAC0.
+
+Order of precedence
+...................
+
+For connection parameters (IP, port, mask, device id, object name, BBMD, BDT):
+
+1. argument passed to ``start()``
+2. ``BAC0_*`` environment variable / ``.env`` file
+3. BAC0 default (auto-detected interface, port 47808, random device id, object name ``BAC0``)
+
+For all other device properties: ``device.json`` (see above).
+
 BBMDs vs Foreign Devices (when and how)
 ***************************************
 BACnet/IP uses BBMDs (BACnet Broadcast Management Devices) to propagate broadcast traffic across routed IP networks. Clients that are not on the same subnet as the devices can:

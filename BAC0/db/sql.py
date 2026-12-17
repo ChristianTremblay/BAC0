@@ -31,13 +31,80 @@ _PANDAS, pd, sql, Timestamp = pandas_if_available()
 
 # ------------------------------------------------------------------------------
 
+DEFAULT_BACKUP_FOLDER = os.path.join(os.path.expanduser("~"), ".BAC0", "devices_backup")
+BACKUP_FOLDER_ENV_VAR = "BAC0_BACKUP_FOLDER"
+_BACKUP_EXTENSIONS = (".db", ".bin")
+
+
+def default_backup_folder() -> str:
+    """
+    Folder where device backups (.db and .bin files) are stored when no
+    folder is given to the device. Can be overridden with the
+    BAC0_BACKUP_FOLDER environment variable (or in a .env file).
+    """
+    return os.path.expanduser(
+        os.getenv(BACKUP_FOLDER_ENV_VAR) or DEFAULT_BACKUP_FOLDER
+    )
+
+
+def strip_backup_extension(name: str) -> str:
+    """
+    Remove a .db or .bin extension, keeping any other dot in the path
+    (ex. ~/.BAC0/devices_backup/my.device.db -> ~/.BAC0/devices_backup/my.device)
+    """
+    base, ext = os.path.splitext(str(name))
+    return base if ext.lower() in _BACKUP_EXTENSIONS else str(name)
+
+
+def _backup_exists(base: str) -> bool:
+    return any(os.path.isfile(f"{base}{ext}") for ext in _BACKUP_EXTENSIONS)
+
 
 class SQLMixin(object):
     """
     Use SQL to persist a device's contents.  By saving the device contents to an SQL
     database, you can work with the device's data while offline, or while the device
     is not available.
+
+    Backup files are written to the device's backup folder (``backup_folder``
+    argument of the device), or by default to ``~/.BAC0/devices_backup``.
+    A name containing a folder (relative or absolute) is used as is.
     """
+
+    @property
+    def backup_folder(self) -> str:
+        folder = getattr(self.properties, "backup_folder", None)
+        return os.path.expanduser(folder) if folder else default_backup_folder()
+
+    def _db_path_for_save(self, name: str) -> str:
+        """
+        Return the full path (without extension) where the backup will be written.
+        A bare name goes to the backup folder (created if needed).
+        """
+        name = os.path.expanduser(strip_backup_extension(name))
+        if os.path.dirname(name):
+            folder = os.path.dirname(name)
+            path = name
+        else:
+            folder = self.backup_folder
+            path = os.path.join(folder, name)
+        os.makedirs(folder, exist_ok=True)
+        return path
+
+    def _db_path_for_load(self, name: str) -> str:
+        """
+        Return the full path (without extension) of an existing backup.
+        A bare name is looked up in the backup folder first, then in the
+        current working directory (location used by older BAC0 versions).
+        """
+        name = os.path.expanduser(strip_backup_extension(name))
+        if os.path.dirname(name):
+            return name
+        in_folder = os.path.join(self.backup_folder, name)
+        for candidate in (in_folder, name):
+            if _backup_exists(candidate):
+                return candidate
+        return in_folder
 
     async def _read_from_sql(self, request, db_name):
         """
@@ -186,12 +253,9 @@ class SQLMixin(object):
             self.log("Pandas is required to save to SQLite.", level="error")
             return
 
-        if filename:
-            if ".db" in filename:
-                filename = filename.split(".")[0]
-            self.properties.db_name = filename
-        else:
-            self.properties.db_name = f"Device_{self.properties.device_id}"
+        if not filename:
+            filename = f"Device_{self.properties.device_id}"
+        self.properties.db_name = self._db_path_for_save(filename)
 
         if resampling is None:
             resampling = self.properties.save_resampling

@@ -24,7 +24,9 @@ async def test_SaveToSQL(network_and_devices):
     await asyncio.sleep(2)
     # test_device_300.save(filename="obj300")
     assert os.path.isfile("{}.db".format(test_device.properties.db_name))
-    assert os.path.isfile("{}.db".format("obj30"))
+    assert os.path.isfile("{}.db".format(test_device_30.properties.db_name))
+    assert os.path.isfile("{}.bin".format(test_device_30.properties.db_name))
+    assert os.path.dirname(test_device_30.properties.db_name) == test_device_30.backup_folder
     # assert os.path.isfile("{}.db".format("obj300"))
 
 

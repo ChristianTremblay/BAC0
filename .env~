@@ -22,3 +22,18 @@ INFLUX_TOKEN=123456789abcdefg
 #INFLUX_GZIP_THRESHOLD=
 # On Windows, required so influxdb3.query works
 GRPC_DNS_RESOLVER=native
+
+# BAC0.connect() / BAC0.start() parameters
+# Used when the argument is not passed to connect(); an argument passed always wins.
+#BAC0_IP=192.168.1.10/24
+#BAC0_PORT=47808
+#BAC0_MASK=24
+#BAC0_BBMD_ADDRESS=192.168.1.1:47808
+#BAC0_BBMD_TTL=900
+#BAC0_BDTABLE=192.168.1.1/24,10.0.0.1/24
+#BAC0_DEVICEID=3056
+#BAC0_OBJECTNAME=BAC0
+
+# BAC0 device backups (.db and .bin files written by device.save())
+# Default: ~/.BAC0/devices_backup (created if needed)
+#BAC0_BACKUP_FOLDER=D:/BAC0/devices_backup

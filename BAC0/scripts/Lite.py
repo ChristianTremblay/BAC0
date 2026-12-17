@@ -59,6 +59,7 @@ from ..core.io.Write import WriteProperty
 from ..core.utils.lookfordependency import influxdb_if_available, rich_if_available
 
 # from ..core.io.asynchronous.Write import WriteProperty
+from ..core.utils.env import connect_args_from_env
 from ..core.utils.notes import note_and_log
 from ..infos import __version__ as version
 
@@ -107,6 +108,11 @@ class Lite(
     :param ip='127.0.0.1': Address must be in the same subnet as the BACnet network
         [BBMD and Foreign Device - not supported]
 
+    Arguments not given (ip, port, mask, bbmdAddress, bbmdTTL, bdtable, deviceId,
+    localObjName) are read from environment variables, so they can be stored in a
+    .env file : BAC0_IP, BAC0_PORT, BAC0_MASK, BAC0_BBMD_ADDRESS, BAC0_BBMD_TTL,
+    BAC0_BDTABLE (comma-separated), BAC0_DEVICEID, BAC0_OBJECTNAME.
+
     """
 
     def __init__(
@@ -115,7 +121,7 @@ class Lite(
         port: t.Optional[int] = None,
         mask: t.Optional[int] = None,
         bbmdAddress=None,
-        bbmdTTL: int = 0,
+        bbmdTTL: t.Optional[int] = None,
         bdtable=None,
         ping: bool = True,
         ping_delay: int = 300,
@@ -150,6 +156,32 @@ class Lite(
             Task.clean_tasklist, delay=60, name="Cleanup Tasks List"
         )
         self._cleanup_task.start()
+
+        # Arguments not given are read from the environment (.env file)
+        env_args, from_env = connect_args_from_env(
+            ip=ip,
+            port=port,
+            mask=mask,
+            bbmdAddress=bbmdAddress,
+            bbmdTTL=bbmdTTL,
+            bdtable=bdtable,
+            deviceId=params.pop("deviceId", None),
+            localObjName=params.pop("localObjName", None),
+        )
+        if from_env:
+            self.log(
+                f"Using from environment : {', '.join(f'{k} ({v})' for k, v in from_env.items())}",
+                level="info",
+            )
+        ip = env_args["ip"]
+        port = env_args["port"]
+        mask = env_args["mask"]
+        bbmdAddress = env_args["bbmdAddress"]
+        bbmdTTL = env_args["bbmdTTL"] if env_args["bbmdTTL"] is not None else 0
+        bdtable = env_args["bdtable"]
+        for key in ("deviceId", "localObjName"):
+            if env_args[key] is not None:
+                params[key] = env_args[key]
 
         if ip is None:
             host = HostIP(port)

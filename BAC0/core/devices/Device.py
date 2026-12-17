@@ -62,6 +62,7 @@ class DeviceProperties(object):
         self.clear_history_on_save: Optional[bool] = None
         self.bacnet_properties: Dict[PropertyIdentifier, Any] = {}
         self.auto_save: Optional[bool] = None
+        self.backup_folder: Optional[str] = None
         self.fast_polling: bool = False
         self.vendor_id: int = 0
         self.ping_failures: int = 0
@@ -90,6 +91,8 @@ class Device(SQLMixin):
     object_list (list, optional): User can provide a custom object list for the creation of the device. The object list must be built using the same pattern returned by bacpypes when polling the objectList property. Defaults to None.
     auto_save (bool or int, optional): If False or 0, auto_save is disabled. To activate, pass an integer representing the number of polls before auto_save is called. Will write the histories to SQLite db locally. Defaults to None.
     clear_history_on_save (bool, optional): If set to True, will clear device history. Defaults to None.
+    backup_folder (str, optional): Folder where backups (.db and .bin files) are written and searched.
+        Defaults to the BAC0_BACKUP_FOLDER environment variable, or ~/.BAC0/devices_backup.
 
     """
 
@@ -108,8 +111,10 @@ class Device(SQLMixin):
         clear_history_on_save: bool = False,
         history_size: Optional[int] = None,
         reconnect_on_failure: bool = True,
+        backup_folder: Optional[str] = None,
     ):
         self.properties = DeviceProperties()
+        self.properties.backup_folder = backup_folder
         # self.initialized = False
         self.properties.address = address
         self.properties.device_id = device_id
@@ -152,14 +157,14 @@ class Device(SQLMixin):
         self.note("Controller initialized")
 
         if from_backup:
-            filename = from_backup
-            db_name = filename.split(".")[0]
+            db_name = self._db_path_for_load(from_backup)
             self.properties.network = None
-            if os.path.isfile(filename):
+            if os.path.isfile(f"{db_name}.bin") or os.path.isfile(f"{db_name}.db"):
                 self.properties.db_name = db_name
-
             else:
-                raise FileNotFoundError(f"Can't find {filename} on drive")
+                raise FileNotFoundError(
+                    f"Can't find {from_backup} on drive (looked in {self.backup_folder} and current folder)"
+                )
         else:
             if (
                 self.properties.network
@@ -486,7 +491,7 @@ class DeviceConnected(Device):
         """
         if db:
             self.poll(command="stop")
-            self.properties.db_name = db.split(".")[0]
+            self.properties.db_name = self._db_path_for_load(db)
             await self.new_state(DeviceFromDB)
         else:
             self._log.warning(
@@ -1046,7 +1051,7 @@ class DeviceFromDB(DeviceConnected):
         else:
             self.log("Not connected, open DB", level="debug")
             if from_backup:
-                self.properties.db_name = from_backup.split(".")[0]
+                self.properties.db_name = self._db_path_for_load(from_backup)
             await self._init_state()
 
     async def initialize_device_from_db(self):
@@ -1066,6 +1071,7 @@ class DeviceFromDB(DeviceConnected):
 
         # network = self.properties.network
         pss = self.properties.pss
+        backup_folder = self.properties.backup_folder
 
         self.points = []
         for point in await self.points_from_sql(self.properties.db_name):
@@ -1076,6 +1082,7 @@ class DeviceFromDB(DeviceConnected):
 
         self.properties = DeviceProperties()
         self.properties.db_name = dbname
+        self.properties.backup_folder = backup_folder
         self.properties.address = self._props["address"]
         self.properties.device_id = self._props["device_id"]
         self.properties.network = None
