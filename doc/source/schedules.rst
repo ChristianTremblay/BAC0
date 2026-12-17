@@ -174,5 +174,5 @@ Reading the weeklySchedule back from the controller (async) ::
 
     schedule = await bacnet.read_weeklySchedule("2:5", 10001)
 
-``read_weeklySchedule`` uses ReadPropertyMultiple, so the device must support it. (The
-fallback to single reads in the code doesn't await the reads, so it doesn't work yet.)
+``read_weeklySchedule`` uses ReadPropertyMultiple. If that request fails (ex. the device
+doesn't support it), it reads the properties one at a time.

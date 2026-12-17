@@ -394,12 +394,13 @@ You can read simple properties using ::
 Write property
 ...........................
 
-.. warning::
-    ``device.write_property()`` currently fails: it passes ``vendor_id`` to
-    ``bacnet.write()``, which doesn't accept it. Until this is fixed, use the network write
-    with the device address::
+``write_property`` takes the same tuple as ``read_property``, the value and an optional
+priority. It waits for the answer ::
 
-        await bacnet._write(f"{device.properties.address} analogValue 1 presentValue 98 - 7")
+    await device.write_property(('analogValue', 1, 'presentValue'), 98, priority=7)
+
+    # 'description' writes the description of the device object
+    await device.write_property('description', 'Main AHU controller')
 
 
 Write description
@@ -418,10 +419,10 @@ or going back to the device::
 
     await device.read_property(('analogInput', 3, 'description'))
 
-.. note::
-    ``device.update_description()`` (on the device itself) currently raises a ``TypeError``
-    after sending the request. To change the description of the device object, use
-    ``bacnet.send_text_write_request`` (see :doc:`write`).
+To change the description of the device object itself, await
+``device.update_description`` ::
+
+    await device.update_description('Main AHU controller')
 
 Disconnect a device
 -------------------

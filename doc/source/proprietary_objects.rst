@@ -65,7 +65,7 @@ Module               Vendor id Classes
                                ``PrivaBVAnalogInputObject``, ``PrivaBVAnalogOutputObject``,
                                ``PrivaBVAnalogValueObject``
 ``produal_651``      651       ``Config``
-``produal_783``      783       ``Config1``, ``Config2``
+``produal_783``      783       ``Config1`` (``Config2`` is an alias)
 ==================== ========= ===============================================================
 
 Import from the module itself (the package ``BAC0.core.proprietary_objects`` doesn't
@@ -74,10 +74,10 @@ re-export the classes) ::
     from BAC0.core.proprietary_objects.jci_5 import JCIDeviceObject          # vendor 5
     from BAC0.core.proprietary_objects.privablue_105 import PrivaBVDeviceObject  # vendor 105
 
-.. warning::
-    With BACpypes3 0.2.0, ``produal_651`` and ``produal_783`` fail to import
-    (``AttributeError: not a property identifier: ...``): their property names are refused by
-    bacpypes3. Use numeric identifiers for those devices.
+.. note::
+    ``produal_783`` defines only ``LOCK_MODE``, ``LOCK_PWD`` and ``BOOST_TRGT``. The
+    identifiers of other Produal properties are not known yet: read them by number
+    (``@prop_<number>``).
 
 Named properties
 ................

@@ -74,9 +74,13 @@ Reading the saved histories
 
 returns the history of one point as a pandas Series.
 
-.. warning::
-    In database mode, ``dev['point'].history``, ``.value`` and ``.lastValue`` currently fail
-    (they call an async SQL function without awaiting it). Use ``his_from_sql`` as shown
-    above. Writing to a point in database mode raises an exception.
+In database mode, the points read their values from the backup. The histories are loaded
+when the device switches to database mode, so these are not coroutines ::
+
+    dev['ZN-T'].history      # pandas Series
+    dev['ZN-T'].lastValue    # last saved value
+    dev['ZN-T'].value        # same as lastValue
+
+Writing to a point in database mode raises an exception.
 
 Please note: this feature is experimental.

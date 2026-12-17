@@ -123,13 +123,12 @@ The value can be a function, called each time ::
 
 Add ``use_last_value=True`` to compare with the last polled value instead of reading.
 
-.. note::
-    ``point.match(other_point)``, meant to make a status follow its command, doesn't work
-    in this version: the task fails at every run (an error is logged). Use ``match_value``
-    with a function that returns the command value instead ::
+``match`` makes a point follow another one, typically a status following its command.
+Every ``delay`` seconds (default 5), BAC0 reads both points and, when they differ, sets the
+status to the command value (written, overridden or simulated, depending on the point type)::
 
-        status = mycontroller['SF-S']
-        status.match_value(lambda: mycontroller['SF-C'].lastValue)
+    mycontroller['SF-S'].match(mycontroller['SF-C'])
+    mycontroller['SF-S'].match(mycontroller['SF-C'], delay=0)   # stop
 
 Custom function
 ...............

@@ -41,31 +41,35 @@ class Match(Task):
         self.status = status
         Task.__init__(self, delay=delay, name=name)
 
+    @staticmethod
+    def _state(value):
+        """
+        Binary and multi-state histories hold "1: active" or "2: Occupied":
+        keep the state text so it can be written back.
+        """
+        if isinstance(value, str) and ":" in value:
+            return value.split(":", 1)[1].replace(" ", "")
+        return value
+
     async def task(self):
-        if (
-            self.status.properties.network.initialized is False
-            or self.status.properties.network.initialized is None
-            or self.status is None
-        ):
-            raise NotReadyError(f"{self.status} is not ready")
-        if (
-            self.command.properties.network.initialized is False
-            or self.command.properties.network.initialized is None
-            or self.command is None
-        ):
-            raise NotReadyError(f"{self.command} is not ready")
+        if self.status is None or self.command is None:
+            raise NotReadyError("Match needs a status and a command point")
+        for point in (self.status, self.command):
+            initialized = getattr(point.properties.device, "initialized", True)
+            if initialized is False or initialized is None:
+                raise NotReadyError(f"{point} is not ready")
         try:
-            if self.status.history[-1] != self.command.history[-1]:
-                _val = (
-                    self.command.history[-1].split(":")[1]
-                    if ":" in self.command.history[-1]
-                    else self.command.history[-1]
-                )
-                self.log(f"Match value is {_val}", level="debug")
-                await self.status._setitem(_val.replace(" ", ""))
+            # read both points so their history is up to date
+            await self.command.value
+            await self.status.value
+            _command = self._state(self.command.lastValue)
+            _status = self._state(self.status.lastValue)
+            if _command is not None and _status != _command:
+                self.log(f"Match value is {_command}", level="debug")
+                await self.status._setitem(_command)
         except (NotReadyError, TypeError) as error:
             self.log(
-                f"Problem executing match value task {self.status.name} -> {self.command.name} : {error}",
+                f"Problem executing match task {self.status.properties.name} -> {self.command.properties.name} : {error}",
                 level="warning",
             )
         except Exception as error:
@@ -75,7 +79,13 @@ class Match(Task):
             await asyncio.sleep(1)
 
     async def stop(self):
-        await self.status._setitem("auto")
+        try:
+            await self.status._setitem("auto")
+        except (ValueError, TypeError):
+            # a value object is written to, not overridden: nothing to release
+            self.log(
+                f"Could not set {self.status.properties.name} to auto", level="warning"
+            )
         super().stop()
 
 

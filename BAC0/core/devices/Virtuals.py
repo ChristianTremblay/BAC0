@@ -110,7 +110,7 @@ class VirtualPoint:
         history_fn=None,
         description=None,
         units="No Units",
-        tags=[],
+        tags=None,
     ):
         self.properties = VirtualPointProperties()
         self.properties.type = object_type
@@ -129,7 +129,7 @@ class VirtualPoint:
         self.properties.units_state = (
             EngineeringUnits(units) if object_type == "analogVirtual" else units
         )
-        self.tags = tags
+        self.tags = list(tags) if tags is not None else []
         self._history_fn = history_fn
 
         self._history = namedtuple("_history", ["timestamp", "value"])
@@ -282,11 +282,11 @@ class VirtualPoint:
         They will be included if InfluxDB is used.
         """
         if lst is None:
-            self.tag.append((tag_id, tag_value))
+            self.tags.append((tag_id, tag_value))
         else:
             for each in lst:
                 tag_id, tag_value = each
-                self.tag.append((tag_id, tag_value))
+                self.tags.append((tag_id, tag_value))
 
     def __repr__(self):
         return "{}/{} : {:.2f} {}".format(

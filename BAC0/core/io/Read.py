@@ -447,17 +447,19 @@ class ReadProperty:
                 raise
             object_class = vendor_info.get_object_class(object_identifier[0])
             if not object_class:
-                await self.response(f"unrecognized object type: {object_identifier}")
-                return
+                self.log(f"unrecognized object type: {object_identifier}", level="error")
+                raise ValueError(f"unrecognized object type: {object_identifier}")
 
             properties_list = []
             while args:
                 # now get the property type from the class
+                arr_index = None
                 if "@obj_" in args[0]:
                     break
                 elif "@prop_" in args[0] or "@idx_" in args[0]:
                     if "@idx_" in args[0]:
                         prop_id, arr_index = args.pop(0).split("@idx_")
+                        arr_index = int(arr_index)
                     else:
                         prop_id = args.pop(0).split("@prop_")[1]
                 else:
@@ -481,18 +483,31 @@ class ReadProperty:
                 ):
                     property_type = object_class.get_property_type(property_identifier)
                     if not property_type:
-                        await _app.response(
+                        self.log(
+                            f"unrecognized property: {property_identifier}",
+                            level="error",
+                        )
+                        raise ValueError(
                             f"unrecognized property: {property_identifier}"
                         )
-                        return
 
                 # check for a property array index
-                if args and args[0].isdigit() and arr_index is None:
+                if arr_index is not None:
+                    properties_list.append(
+                        PropertyReference(
+                            propertyIdentifier=property_identifier,
+                            propertyArrayIndex=arr_index,
+                        )
+                    )
+                elif args and args[0].isdigit():
                     property_array_index = int(args.pop(0))
                     # save this as a parameter
-                    properties_list.append((property_identifier, property_array_index))
-                elif property_array_index is not None:
-                    properties_list.append((property_identifier, arr_index))
+                    properties_list.append(
+                        PropertyReference(
+                            propertyIdentifier=property_identifier,
+                            propertyArrayIndex=property_array_index,
+                        )
+                    )
                 else:
                     properties_list.append(property_identifier)
 
@@ -503,8 +518,8 @@ class ReadProperty:
             parameter_list.append(properties_list)
 
         if not parameter_list:
-            await _app.response("object identifier expected")
-            return
+            self.log("object identifier expected", level="error")
+            raise ValueError("object identifier expected")
         else:
             return (address, parameter_list)
 
@@ -551,42 +566,55 @@ class ReadProperty:
         if device_info:
             vendor_info = get_vendor_info(device_info.vendor_identifier)
         else:
-            vendor_info = get_vendor_info(0)
+            vendor_info = get_vendor_info(vendor_id)
 
         parameter_list = []
-        arr_index = None
 
         for obj, list_of_properties in objects.items():
             object_identifier = ObjectIdentifier(obj)
             properties_list = []
             for each in list_of_properties:
-                if "@obj_" in each:
-                    break
-                elif "@prop_" in each or "@idx" in each:
-                    if "@idx_" in each:
-                        prop_id, arr_index = each.split("@idx_")
-                    else:
-                        prop_id = int(each.split("@prop_")[1])  # there was no idx
-                else:
-                    prop_id = each
+                arr_index = None
+                prop_id = each
+                # array index: 'prop@idx:N' or 'prop@idx_N'
+                for sep in ("@idx_", "@idx:"):
+                    if sep in prop_id:
+                        prop_id, _idx = prop_id.split(sep)
+                        arr_index = int(_idx)
+                        break
+                # proprietary property by number: '@prop_N'
+                if "@prop_" in prop_id:
+                    prop_id = int(prop_id.split("@prop_")[1])
                 property_identifier = vendor_info.property_identifier(prop_id)
 
-                if arr_index:
-                    properties_list.append((property_identifier, arr_index))
+                if arr_index is not None:
+                    properties_list.append(
+                        PropertyReference(
+                            propertyIdentifier=property_identifier,
+                            propertyArrayIndex=arr_index,
+                        )
+                    )
                 else:
                     properties_list.append(property_identifier)
             parameter_list.append(object_identifier)
             parameter_list.append(properties_list)
 
         if not parameter_list:
-            await _app.response("object identifier expected")
-            return
+            self.log("object identifier expected", level="error")
+            raise ValueError("object identifier expected")
 
         return (address, parameter_list)
 
     def build_rrange_request(
         self, args, range_params=None, arr_index=None, vendor_id=0, bacoid=None
     ):
+        args = list(args)
+        # accept both "trendLog 1" and "trendLog:1" for the object identifier
+        if len(args) > 1 and ":" in args[1]:
+            _type, _inst = args[1].split(":", 1)
+            args = [args[0], _type, _inst] + args[2:]
+        if len(args) < 4:
+            raise ValueError(f"Invalid readRange request : {' '.join(args)}")
         addr, obj_type, obj_inst, prop_id = args[:4]
 
         vendor_id = vendor_id
@@ -697,7 +725,7 @@ class ReadProperty:
         if device_info:
             vendor_info = get_vendor_info(device_info.vendor_identifier)
         else:
-            vendor_info = get_vendor_info(0)
+            vendor_info = get_vendor_info(vendor_id)
 
         try:
             # build ReadProperty request

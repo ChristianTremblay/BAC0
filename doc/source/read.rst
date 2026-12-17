@@ -150,7 +150,9 @@ order of the request ::
     # units pascals
     # description Discharge Air Velocity Pressure
 
-Proprietary properties can be given as ``'@prop_1032'`` in the property list.
+Proprietary properties can be given as ``'@prop_1032'`` in the property list. To read one
+element of an array property, add ``@idx:`` and the index (ex. ``'objectList@idx:1'``;
+``@idx_1`` also works).
 
 .. note::
     If the device answers ``segmentation-not-supported``, ``readMultiple`` raises
@@ -169,7 +171,7 @@ trendLog object ::
     await bacnet.readRange('303:9 trendLog 1 logBuffer', range_params=('p', 1, None, None, 10))
     await bacnet.readRange('303:9 trendLog 1 logBuffer', range_params=('t', None, '2023-05-12', '12:00:00', 2))
 
-The object must be given as ``type instance`` (two tokens) for ``readRange``.
+The object can be given as ``trendLog 1`` or ``trendLog:1``.
 
 For trendLog objects, :ref:`TrendLog <trendlog>` (``BAC0.TrendLog``) does this for you and
 returns a pandas Series.

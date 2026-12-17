@@ -161,18 +161,16 @@ class Schedule:
 
         except Exception:
             # Read Multiple not supported... try single prop read
-            def _read(prop):
-                return self.read(f"{address} schedule:{schedule_instance} {prop}")
+            async def _read(prop):
+                return await self.read(
+                    f"{address} schedule:{schedule_instance} {prop}"
+                )
 
-            try:
-                _schedule = _read("weeklySchedule")
-                object_references = _read("listOfObjectPropertyReferences")
-                reliability = _read("reliability")
-                priority = _read("priorityForWriting")
-                presentValue = _read("presentValue")
-
-            except Exception:
-                raise ()
+            _schedule = await _read("weeklySchedule")
+            object_references = await _read("listOfObjectPropertyReferences")
+            reliability = await _read("reliability")
+            priority = await _read("priorityForWriting")
+            presentValue = await _read("presentValue")
 
         schedule: t.Dict[str, t.Union[t.Dict, t.List]] = {}
         _state_text: t.Union[str, range, t.List[str], None] = None

@@ -5,13 +5,9 @@ Custom Objects and Properties
 
 from bacpypes3.basetypes import PropertyIdentifier
 from bacpypes3.debugging import ModuleLogger
-from bacpypes3.local.object import _Object
-from bacpypes3.primitivedata import (
-    ObjectType,
-    Real,
-    Unsigned,
-)
-
+from bacpypes3.object import Object as _Object
+from bacpypes3.primitivedata import ObjectType, Unsigned
+from bacpypes3.vendor import VendorInfo, get_vendor_info
 
 # some debugging
 _debug = 0
@@ -30,57 +26,10 @@ class ProprietaryObjectType(ObjectType):
     """
 
     CONFIG1 = 128
+    # The previous version of this module also gave CONFIG2 the value 128.
+    # A BACnet object type can map to one class only, so both names point to
+    # the same object type and Config2 is an alias of Config1.
     CONFIG2 = 128
-
-
-class Config1(_Object):
-    """
-    This is a proprietary object type.
-    """
-
-    # object identifiers are interpreted from this customized subclass of the
-    # standard ObjectIdentifier that leverages the ProprietaryObjectType
-    # enumeration in the vendor information
-    objectIdentifier: ProprietaryObjectType
-
-    # all objects get the object-type property to be this value
-    objectType = ProprietaryObjectType("CONFIG1")
-
-    # all objects have an object-name property, provided by the parent class
-    # with special hooks if an instance of this class is bound to an application
-    # objectName: CharacterString
-
-    # the property-list property of this object is provided by the getter
-    # method defined in the parent class and computed dynamically
-    # propertyList: ArrayOf(PropertyIdentifier)
-    TEMPSP_LL: Real
-    TEMPSP_HL: Real
-    NMBHTGSTAGES: Unsigned
-
-
-class Config2(_Object):
-    """
-    This is a proprietary object type.
-    """
-
-    # object identifiers are interpreted from this customized subclass of the
-    # standard ObjectIdentifier that leverages the ProprietaryObjectType
-    # enumeration in the vendor information
-    objectIdentifier: ProprietaryObjectType
-
-    # all objects get the object-type property to be this value
-    objectType = ProprietaryObjectType("CONFIG2")
-
-    # all objects have an object-name property, provided by the parent class
-    # with special hooks if an instance of this class is bound to an application
-    # objectName: CharacterString
-
-    # the property-list property of this object is provided by the getter
-    # method defined in the parent class and computed dynamically
-    # propertyList: ArrayOf(PropertyIdentifier)
-    LOCK_MODE: Unsigned
-    LOCK_PWD: Unsigned
-    BOOST_TRGT: Unsigned
 
 
 class ProprietaryPropertyIdentifier(PropertyIdentifier):
@@ -89,7 +38,34 @@ class ProprietaryPropertyIdentifier(PropertyIdentifier):
     types or are used in custom properties of standard types.
     """
 
-    # this is a custom property using a standard datatype
+    # TEMPSP_LL, TEMPSP_HL and NMBHTGSTAGES were listed in the previous version
+    # of this module without an identifier number: add them here (and in
+    # Config1) once their numbers are confirmed from the Produal documentation.
     LOCK_MODE = 40155
     LOCK_PWD = 40156
     BOOST_TRGT = 40158
+
+
+# the vendor information must exist before the object classes are defined
+try:
+    _produal_783 = VendorInfo(
+        _vendor_id, ProprietaryObjectType, ProprietaryPropertyIdentifier
+    )
+except RuntimeError:
+    # module already imported (or vendor info already defined)
+    _produal_783 = get_vendor_info(_vendor_id)
+
+
+class Config1(_Object):
+    """
+    This is a proprietary object type (object type 128).
+    """
+
+    objectType = ProprietaryObjectType("CONFIG1")
+
+    LOCK_MODE: Unsigned
+    LOCK_PWD: Unsigned
+    BOOST_TRGT: Unsigned
+
+
+Config2 = Config1

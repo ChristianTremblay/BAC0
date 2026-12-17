@@ -123,19 +123,18 @@ A TrendLog can also be created manually from its instance ::
 
 Reading the records
 -------------------
-``await trend.history`` is meant to read the log buffer and return a pandas Series.
+``await trend.history`` reads the new records of the log buffer and returns a pandas
+Series ::
 
-.. warning::
-    In this version, ``await trend.history`` fails with ``ValueError: not enough values to
-    unpack``: it asks ``readRange`` for ``trendLog:1``, a form ``readRange`` doesn't accept.
-    Until this is fixed, read the log buffer with ``readRange`` and the
-    ``trendLog 1`` form (two words) ::
+    his = await trend.history
 
-        records = await bacnet.readRange(
-            f"{device.properties.address} trendLog 1 logBuffer",
-            range_params=('p', 1, None, None, 100),   # first 100 records
-        )
-        for record in records:
-            print(record.timestamp, record.logDatum, record.statusFlags)
+To read the raw records yourself, use ``readRange`` ::
 
-    See :doc:`read` for the ``range_params`` options.
+    records = await bacnet.readRange(
+        f"{device.properties.address} trendLog:1 logBuffer",
+        range_params=('p', 1, None, None, 100),   # first 100 records
+    )
+    for record in records:
+        print(record.timestamp, record.logDatum, record.statusFlags)
+
+See :doc:`read` for the ``range_params`` options.

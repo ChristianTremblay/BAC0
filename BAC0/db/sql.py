@@ -290,9 +290,13 @@ class SQLMixin(object):
         async with aiosqlite.connect(f"{self.properties.db_name}.db") as con:
             try:
                 # Read only the existing index values so we can append only new rows
-                async with con.execute('SELECT "index" FROM history') as cursor:
-                    rows = await cursor.fetchall()
-                    existing_index = {r[0] for r in rows}
+                try:
+                    async with con.execute('SELECT "index" FROM history') as cursor:
+                        rows = await cursor.fetchall()
+                        existing_index = {r[0] for r in rows}
+                except sqlite3.OperationalError:
+                    # new database: the history table doesn't exist yet
+                    existing_index = set()
 
                 # Filter df_to_backup to rows not already present in DB (by index)
                 if df_to_backup.empty:
@@ -331,7 +335,7 @@ class SQLMixin(object):
                     )
 
             except Exception:
-                self._log.error("Error saving to SQL database")
+                self._log.exception("Error saving to SQL database")
 
             # asyncio.run(
             #    None, df_to_backup.to_sql, "history", con, None, "append", True, "index"
@@ -369,11 +373,25 @@ class SQLMixin(object):
         his.index = his["index"].apply(Timestamp)
         return his.set_index("index")[point]
 
+    async def history_from_sql(self, db_name):
+        """
+        Retrieve the whole "history" table, indexed by timestamp.
+        Returns None if the table can't be read.
+        """
+        try:
+            his = await self._read_from_sql('select * from "history"', db_name)
+        except Exception:
+            self._log.warning(f"No history retrieved from {db_name}.db")
+            return None
+        his.index = his["index"].apply(Timestamp)
+        return his.drop(columns=["index"])
+
     async def value_from_sql(self, db_name, point):
         """
         Take last known value as the value
         """
-        return await self.his_from_sql(db_name, point).last_valid_index()
+        his = (await self.his_from_sql(db_name, point)).dropna()
+        return None if len(his) == 0 else his.iloc[-1]
 
     def read_point_prop(self, device_name, point):
         """

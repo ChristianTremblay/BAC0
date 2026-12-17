@@ -756,10 +756,8 @@ class DeviceConnected(Device):
 
     async def write_property(self, prop, value, priority=None):
         if prop == "description":
-            self.update_description(value)
+            await self.update_description(value)
         else:
-            if priority is not None:
-                priority = f"- {priority}"
             if isinstance(prop, tuple):
                 _obj, _instance, _prop = prop
             else:
@@ -767,12 +765,12 @@ class DeviceConnected(Device):
                     "Please provide property using tuple with object, instance and property"
                 )
             try:
-                request = "{} {} {} {} {} {}".format(
-                    self.properties.address, _obj, _instance, _prop, value, priority
+                request = (
+                    f"{self.properties.address} {_obj} {_instance} {_prop} {value}"
                 )
-                val = await self.properties.network.write(
-                    request, vendor_id=self.properties.vendor_id
-                )
+                if priority is not None:
+                    request += f" - {priority}"
+                val = await self.properties.network._write(request)
             except KeyError as error:
                 raise Exception(f"Unknown property : {error}")
             return val
@@ -812,7 +810,7 @@ class DeviceConnected(Device):
         await self.properties.network.send_text_write_request(
             addr=self.properties.address,
             obj_type="device",
-            obj_inst=int(self.device_id),
+            obj_inst=int(self.properties.device_id),
             value=value,
             prop_id="description",
         )
@@ -1072,6 +1070,9 @@ class DeviceFromDB(DeviceConnected):
         # network = self.properties.network
         pss = self.properties.pss
         backup_folder = self.properties.backup_folder
+
+        # Load the saved histories once; offline points read them from here
+        self._sql_history = await self.history_from_sql(dbname)
 
         self.points = []
         for point in await self.points_from_sql(self.properties.db_name):

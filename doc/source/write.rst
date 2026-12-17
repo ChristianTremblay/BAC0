@@ -82,7 +82,13 @@ The request string can't hold a value with spaces. To write a character string p
         value='Zone temperature setpoint', prop_id='description',
     )
 
-This sends the request without waiting for the answer.
+This sends the request and returns immediately. It returns the request's future: await
+it to wait for the answer from the device ::
+
+    await bacnet.send_text_write_request(
+        addr='2:5', obj_type='analogValue', obj_inst=1,
+        value='Zone temperature setpoint', prop_id='description',
+    )
 
 Write to multiple properties
 -------------------------------

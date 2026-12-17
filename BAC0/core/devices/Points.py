@@ -91,7 +91,7 @@ class Point:
         presentValue=None,
         units_state=None,
         history_size=None,
-        tags=[],
+        tags=None,
     ):
         self._history = namedtuple("_history", ["timestamp", "value"])
         self.properties = PointProperties()
@@ -123,7 +123,7 @@ class Point:
 
         self.cov_registered = False
 
-        self.tags = tags
+        self.tags = list(tags) if tags is not None else []
 
         self._cache: t.Dict[str, t.Tuple[t.Optional[datetime], t.Any]] = {
             "_previous_read": (None, None)
@@ -656,8 +656,11 @@ class Point:
         process_identifer = self.cov_task.process_identifier
 
         if process_identifer not in Base._running_cov_tasks:
-            await self.response("COV subscription not found")
-            return
+            self.log(
+                f"COV subscription not found for {self.properties.name}",
+                level="warning",
+            )
+            raise ValueError(f"COV subscription not found for {self.properties.name}")
         cov_subscription = Base._running_cov_tasks.pop(process_identifer)
         cov_subscription.stop()
         # await cov_subscription.task
@@ -677,7 +680,7 @@ class Point:
             value=value,
             prop_id="description",
         )
-        self.properties.description = str(self.read_property("description"))
+        self.properties.description = str(await self.read_property("description"))
 
     def tag(self, tag_id, tag_value, lst=None):
         """
@@ -686,11 +689,11 @@ class Point:
         They will be included if InfluxDB is used.
         """
         if lst is None:
-            self.tag.append((tag_id, tag_value))
+            self.tags.append((tag_id, tag_value))
         else:
             for each in lst:
                 tag_id, tag_value = each
-                self.tag.append((tag_id, tag_value))
+                self.tags.append((tag_id, tag_value))
 
     async def _update_value(self):
         await asyncio.wait_for(self.value, timeout=1.0)
@@ -1232,6 +1235,17 @@ class DateTimePoint(Point):
 # ------------------------------------------------------------------------------
 
 
+def _offline_history(point):
+    """
+    History of an offline point. The device loads the "history" table of its
+    database once, when it switches to database mode (DeviceFromDB).
+    """
+    his = getattr(point.properties.device, "_sql_history", None)
+    if his is None or point.properties.name not in his:
+        return pd.Series(dtype="float64", name=point.properties.name)
+    return his[point.properties.name]
+
+
 class OfflinePoint(Point):
     """
     When offline (DB state), points needs to behave in a particular way
@@ -1274,12 +1288,7 @@ class OfflinePoint(Point):
 class NumericPointOffline(NumericPoint):
     @property
     def history(self):
-        his = self.properties.device._read_from_sql(
-            'select * from "history"',
-            self.properties.device.properties.db_name,
-        )
-        his.index = his["index"].apply(Timestamp)
-        return his.set_index("index")[self.properties.name]
+        return _offline_history(self)
 
     @property
     def value(self):
@@ -1320,12 +1329,7 @@ class NumericPointOffline(NumericPoint):
 class BooleanPointOffline(BooleanPoint):
     @property
     def history(self):
-        his = self.properties.device._read_from_sql(
-            'select * from "history"',
-            self.properties.device.properties.db_name,
-        )
-        his.index = his["index"].apply(Timestamp)
-        return his.set_index("index")[self.properties.name]
+        return _offline_history(self)
 
     @property
     def value(self):
@@ -1351,12 +1355,7 @@ class BooleanPointOffline(BooleanPoint):
 class EnumPointOffline(EnumPoint):
     @property
     def history(self):
-        his = self.properties.device._read_from_sql(
-            'select * from "history"',
-            self.properties.device.properties.db_name,
-        )
-        his.index = his["index"].apply(Timestamp)
-        return his.set_index("index")[self.properties.name]
+        return _offline_history(self)
 
     @property
     def value(self):
@@ -1400,12 +1399,7 @@ class EnumPointOffline(EnumPoint):
 class StringPointOffline(EnumPoint):
     @property
     def history(self):
-        his = self.properties.device._read_from_sql(
-            'select * from "history"',
-            self.properties.device.properties.db_name,
-        )
-        his.index = his["index"].apply(Timestamp)
-        return his.set_index("index")[self.properties.name]
+        return _offline_history(self)
 
     @property
     def value(self):
