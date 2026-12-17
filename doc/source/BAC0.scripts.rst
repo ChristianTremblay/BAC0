@@ -20,6 +20,14 @@ BAC0.scripts.Lite module
    :undoc-members:
    :show-inheritance:
 
+BAC0.scripts.script\_runner module
+----------------------------------
+
+.. automodule:: BAC0.scripts.script_runner
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Module contents
 ---------------
 

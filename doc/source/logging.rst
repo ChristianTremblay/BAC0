@@ -1,13 +1,18 @@
 Logging and debugging
 =======================
-All interactions with the user in the console is made using logging and an handler. Depending on 
+All interactions with the user in the console are made using logging and handlers. Depending on
 the user desire, the level can be adjusted to limit or extend the verbosity of the app.
 
-It is not recommended to set the stdout to logging.DEBUG level as it may fill the shell with messages
+It is not recommended to set the stdout to DEBUG level as it may fill the shell with messages
 and make it very hard to enter commands. Typically, 'debug' is sent to the file (see below).
 
-By default, stderr is set to logging.CRITICAL and is not used; stdout is set to logging.INFO; file is set to
-logging.WARNING. The goal behind to not fill the file if it is not explicitly wanted.
+By default:
+
+- stdout: INFO
+- log file: WARNING (the goal is to not fill the file if it is not explicitly wanted)
+- stderr: CRITICAL (not used)
+
+When the ``rich`` package is installed, console messages are formatted by rich.
 
 Level
 --------
@@ -15,45 +20,44 @@ Level
 You can change the logging level using ::
 
     import BAC0
-    BAC0.log_level(level)
-    # level being 'debug, info, warning, error'
-    # or
-    BAC0.log_leve(log_file=logging.DEBUG, stdout=logging.INFO, stderr=logging.CRITICAL)
-    
+    BAC0.log_level('info')
+
+======================== ==========================================================================================================
+Call                     Effect
+======================== ==========================================================================================================
+``log_level('debug')``   file: DEBUG, stdout: INFO
+``log_level('silence')`` file, stdout and stderr: CRITICAL
+``log_level('default')`` file: WARNING, stdout: INFO, stderr: CRITICAL
+``log_level('info')``    file and stdout: INFO (same for ``'warning'``, ``'error'``, ``'critical'``, or a ``logging`` level number)
+======================== ==========================================================================================================
+
+Each handler can also be set separately (strings or ``logging`` levels) ::
+
+    import logging
+    BAC0.log_level(log_file='debug', stdout='info', stderr='critical')
+    BAC0.log_level(log_file=logging.DEBUG, stdout=logging.WARNING)
+
+    # Level of the BAC0 loggers themselves (not only the handlers)
+    BAC0.log_level(logger='warning')
+
+    # BAC0 loggers don't propagate to the root logger by default.
+    # Enable propagation (ex. to collect BAC0 logs with your own handlers)
+    BAC0.log_level(propagate=True)
+
+Each change is confirmed by a warning message in the log. Add ``log_this=False`` to hide it.
+
 File
 --------
-A log file will be created under your user folder (~) / .BAC0
+The log file is ``~/.BAC0/BAC0.log`` (in your user folder). It rotates at 5 MB and keeps
+3 old files (``BAC0.log.1`` to ``BAC0.log.3``).
 It will contain warnings by default until you change the level.
 
-Extract from the log file (with INFO level entries) ::
+Each line has the format ``date time - LEVEL | message`` ::
 
-    2018-04-08 21:42:45,387 - INFO    | Starting app...
-    2018-04-08 21:42:45,390 - INFO    | BAC0 started
-    2018-04-08 21:47:21,766 - INFO    | Changing device state to <class 'BAC0.core.devices.Device.DeviceDisconnected'>
-    2018-04-08 21:47:21,767 - INFO    | 
-    2018-04-08 21:47:21,767 - INFO    | ###################################
-    2018-04-08 21:47:21,767 - INFO    | # Read property
-    2018-04-08 21:47:21,768 - INFO    | ###################################
-    2018-04-08 21:47:22,408 - INFO    | value                datatype            
-    2018-04-08 21:47:22,409 - INFO    | 'FX14 0005'          <class 'bacpypes.primitivedata.CharacterString'>
-    2018-04-08 21:47:22,409 - INFO    | 
-    2018-04-08 21:47:22,409 - INFO    | ###################################
-    2018-04-08 21:47:22,409 - INFO    | # Read property
-    2018-04-08 21:47:22,409 - INFO    | ###################################
-    2018-04-08 21:47:23,538 - INFO    | value                datatype            
-    2018-04-08 21:47:23,538 - INFO    | 'segmentedTransmit'  <class 'bacpypes.basetypes.Segmentation'>
-    2018-04-08 21:47:23,538 - INFO    | Changing device state to <class 'BAC0.core.devices.Device.RPMDeviceConnected'>
-    2018-04-08 21:47:29,510 - INFO    | ###################################
-    2018-04-08 21:47:29,510 - INFO    | # Read Multiple
-    2018-04-08 21:47:29,511 - INFO    | ###################################
-    2018-04-08 21:47:30,744 - INFO    | 
-    2018-04-08 21:47:30,744 - INFO    | ==================================================================================================================
-    2018-04-08 21:47:30,744 - INFO    | 'analogValue' : 15
-    2018-04-08 21:47:30,744 - INFO    | ==================================================================================================================
-    2018-04-08 21:47:30,745 - INFO    | propertyIdentifier   propertyArrayIndex   value                          datatype            
-    2018-04-08 21:47:30,745 - INFO    | ------------------------------------------------------------------------------------------------------------------
-    2018-04-08 21:47:30,745 - INFO    | 'objectName'         None                 'nciPIDTPRdCTI'                <class 'bacpypes.primitivedata.CharacterString'>
-    2018-04-08 21:47:30,745 - INFO    | 'presentValue'       None                 800.0                          <class 'bacpypes.primitivedata.Real'>
-    2018-04-08 21:47:30,745 - INFO    | 'units'              None                 'seconds'                      <class 'bacpypes.basetypes.EngineeringUnits'>
-    2018-04-08 21:47:30,746 - INFO    | 'description'        None                 'nciPIDTPRdCTI'                <class 'bacpypes.primitivedata.CharacterString'>
-    2018-04-10 23:18:26,184 - DEBUG   | BAC0.core.app.ScriptApplication | ForeignDeviceApplication | ('do_IAmRequest %r', <bacpypes.apdu.IAmRequest(0) instance at 0x9064c88>)
+    2026-03-12 09:14:02,118 - INFO    | Starting Asynchronous BAC0 version 2026.xx.xx (Lite)
+    2026-03-12 09:14:02,119 - INFO    | Using bacpypes3 version 0.x.x
+    2026-03-12 09:14:02,190 - INFO    | Device instance (id) : 3056544
+    2026-03-12 09:14:10,402 - INFO    | Changing 5004 state to RPMDeviceConnected'>
+    2026-03-12 09:14:12,871 - INFO    | Device 5004:[Controller] found... building points list
+
+Messages at a level other than INFO start with the class and module that wrote them.

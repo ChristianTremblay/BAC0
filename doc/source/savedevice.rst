@@ -2,19 +2,29 @@ Saving your data
 ================
 When doing tests, it can be useful to go back in time and see what
 happened before. BAC0 allows you to save your progress (historical data) to a file
-that you'll be able to re-open in your device later.
+that you'll be able to re-open later.
 
-Use ::
+Saving requires pandas (see :ref:`installing-bac0`). Use ::
 
-    controller.save()
+    await controller.save()
 
-and voila! Two files are created. One (an SQLite file) contains all the histories, and
-one binary file containing all the details and properties of the device so the details can be 
-rebuilt when needed.
+and voila! Two files are created. One (an SQLite file, ``.db``) contains all the histories, and
+one binary file (``.bin``) contains all the details and properties of the device and its
+points so the device can be rebuilt when needed.
 
-By default, the 'object name' of the device is used as the filename. But you can specify a name ::
+By default, the file name is ``Device_<device instance>`` (ex. ``Device_5504``). But you can
+specify a name ::
 
-    controller.save(db='new_name')
+    await controller.save(filename='new_name')
+
+Saving again to the same file appends only the new records. Options:
+
+- ``resampling``: pandas resampling applied to the histories before saving (default: the
+  ``save_resampling`` argument of ``BAC0.device``, ``'1s'``)
+- ``clear_history_on_save=True`` (argument of ``BAC0.device``): empty the histories after each save
+
+A device is also saved when it is disconnected (``await controller._disconnect()``), when
+BAC0 disconnects it after failed pings, and when BAC0 itself is stopped.
 
 Where are the files saved?
 --------------------------
@@ -27,20 +37,46 @@ if needed) instead of the folder where your script runs. You can change this:
 
 * globally, with the ``BAC0_BACKUP_FOLDER`` environment variable (a ``.env`` file works too).
 
-A name that contains a folder (ex. ``controller.save('./my_backup')``) is used as is.
+A name that contains a folder (ex. ``await controller.save('./my_backup')``) is used as is.
+A ``.db`` or ``.bin`` extension in the name is ignored.
 When loading a backup by name, BAC0 looks in the backup folder first, then in the
 current folder (where older versions of BAC0 wrote their files).
 
-Offline mode
-------------
-As already explained, a device in BAC0, if not connected (or cannot be reached) will be
-created as an offline device. If a database exists for this device, it will automatically 
-loaded and all the points and histories will be available just as if if you were actually 
-connected to the network.
+Database mode (offline device)
+------------------------------
+A device created from a backup doesn't use the network. Its points, their properties
+and their histories come from the files.
 
-You can also force a connection to use an existing database if needed. 
-Provide connect function with the desired database's name.::
+Load a backup without network ::
 
-    controller.connect(db='db_name')
+    dev = BAC0.load('Device_5504')
+    await dev.connect()
+
+Switch a connected device to its backup (polling stops) ::
+
+    await controller.connect(db='Device_5504')
+
+A device disconnected by ``_disconnect()`` or by the ping feature also switches to database
+mode when it has been saved.
+
+Reconnect to the network ::
+
+    await dev.connect(network=bacnet)
+
+BAC0 reads the device name; if the device answers, the device is connected again and its
+points are rebuilt.
+
+Reading the saved histories
+...........................
+::
+
+    await dev.his_from_sql(dev.properties.db_name, 'ZN-T')
+
+returns the history of one point as a pandas Series.
+
+.. warning::
+    In database mode, ``dev['point'].history``, ``.value`` and ``.lastValue`` currently fail
+    (they call an async SQL function without awaiting it). Use ``his_from_sql`` as shown
+    above. Writing to a point in database mode raises an exception.
 
 Please note: this feature is experimental.

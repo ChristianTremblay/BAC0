@@ -1,23 +1,25 @@
 Schedules in BAC0
 ====================
 
-Schedules object in BAC0 are supported by using two specific functions ::
+Schedule objects in BAC0 are supported by using two specific functions ::
 
     schedule = await bacnet.read_weeklySchedule(address, instance)
     # and
     bacnet.write_weeklySchedule(address, instance, schedule)
 
+``read_weeklySchedule`` is a coroutine. ``write_weeklySchedule`` sends the request and returns
+without waiting for the answer of the device: read the schedule back to confirm.
+
 This is required by the complexity of the object itself which is composed of
 multiple elements.
 
-First, as you notice, actually, BAC0 support the "weeklySchedule" which is a property
-of the bacnet object ScheduleObject. The exceptionSchedule is not yet supported. Neither 
-the calendar.
+BAC0 supports the "weeklySchedule", which is a property of the BACnet schedule object.
+The exceptionSchedule is not yet supported, neither is the calendar object.
 
 The weeklySchedule property is generally used locally inside the controller and is
 often synchronized from a supervisory controller if required.
 
-weeklySchedule are made of 7 DailySchedules. Thoses schedules are made from lists
+weeklySchedule are made of 7 DailySchedules. Those schedules are made from lists
 of events written as TimeValues (a time of day, a value to be in).
 
 This level of nesting would be very hard to write as a string to be passed to `bacnet.write`
@@ -29,7 +31,7 @@ One challenge in BAC0 is finding a good way to represent a BACnet object in the 
 schedules, the challenge was the quantity of elements important to understand what is going on 
 with the schedule, what are the events, what is the actual value, the priorityForWriting, etc...
 Important informations when you interact with a controller. But also, we needed a simple format
-allowing easy editing to be written to the controlle.
+allowing easy editing to be written to the controller.
 
 The dict was simple enough to hold all the information and the chosen format is ::
 
@@ -71,12 +73,13 @@ The dict was simple enough to hold all the information and the chosen format is 
     }
 
 .. note::
-    Those examples are all available by calling `bacnet.schedule_example_analog` or `bacnet.schedule_example_binary` or
-    `bacnet.schedule_example_multistate`. This make a quick way to get access to a template.
+    Those examples are all available as ``bacnet.schedule_example_analog``, ``bacnet.schedule_example_binary`` and
+    ``bacnet.schedule_example_multistate``. This makes a quick way to get access to a template.
+    Copy them (``copy.deepcopy``) before editing, as they are shared by all instances.
 
 Missing informations
 ----------------------
-Those templates, are simple models to be edited and should be used to write to schedules. But when you read weeklySchedule from
+Those templates are simple models to be edited and should be used to write to schedules. But when you read weeklySchedule from
 a controller, you will notice that more information will be retrieved. 
 
 No worries, you can take what's coming from the controller, edit the week events and send it back. When writing to a weeklySchedule
@@ -113,7 +116,7 @@ controller connected to the schedule.
 references_names
 *****************
 For clarity, the names of the point, in the same order than the object_references so it's easy to
-tell which point is controlled by this scedule 
+tell which point is controlled by this schedule.
 
 States
 ********
@@ -124,7 +127,10 @@ than "1".
 When using an **analog** schedule. States are useless as the value will consists on a floating value.
 If using an analog schedule, `states = 'analog'`.
 
-When using **binary** schedules, BAC0 will consider fixed states (standard binary terms) `['inactive': 0, 'active' : 1]`
+When using **binary** schedules, BAC0 will consider fixed states (standard binary terms) ``{'inactive': 0, 'active': 1}``.
+
+For **multistate** schedules, BAC0 reads the ``stateText`` of the first referenced object.
+If the schedule references no object, the states are the numbers 0 to 254.
 
 reliability
 ************
@@ -136,14 +142,17 @@ This is the **priorityForWriting** property of the schedule. This tells at what 
 will write to a point linked to the schedule (see object_references). If you need to override the
 internal schedule, you will need to use a higher priority for your logic to work.
 
+This value is for information only: ``write_weeklySchedule`` always writes the weeklySchedule
+property itself at priority 15.
+
 PresentValue
 *************
-Lnowing the states, BAC0 will give both the value and the name of the state for the presentValue.
+Knowing the states, BAC0 will give both the value and the name of the state for the presentValue.
 
 week
 *************
-This is the core of the weeklySchedule. This is a dict containing all days of the week (from monday to sunday, 
-the order is VERY important.
+This is the core of the weeklySchedule. This is a dict containing all days of the week (from monday to sunday).
+All 7 days must be present when writing.
 Each day consists of a list of event presented as tuple containing a string representation of the time and the value ::
 
     {'monday': [('00:00', 'UnOccupied'),('07:00', 'Occupied'), ('17:00', 'UnOccupied')],
@@ -152,7 +161,7 @@ Each day consists of a list of event presented as tuple containing a string repr
     'thursday': [('07:00', 'Occupied'), ('17:00', 'UnOccupied')],
     'friday': [('07:00', 'Occupied'), ('17:00', 'UnOccupied')],
     'saturday': [],
-    'sunday': []}}
+    'sunday': []}
 
 Writing to the weeklySchedule
 ------------------------------
@@ -164,3 +173,6 @@ and the instance number of the schedule on which you want to write ::
 Reading the weeklySchedule back from the controller (async) ::
 
     schedule = await bacnet.read_weeklySchedule("2:5", 10001)
+
+``read_weeklySchedule`` uses ReadPropertyMultiple, so the device must support it. (The
+fallback to single reads in the code doesn't await the reads, so it doesn't work yet.)

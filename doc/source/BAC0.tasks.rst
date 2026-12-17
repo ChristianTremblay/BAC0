@@ -44,6 +44,14 @@ BAC0.tasks.TaskManager module
    :undoc-members:
    :show-inheritance:
 
+BAC0.tasks.Devices module
+-------------------------
+
+.. automodule:: BAC0.tasks.Devices
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Module contents
 ---------------
 

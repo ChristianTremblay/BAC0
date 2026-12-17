@@ -3,151 +3,118 @@ Proprietary Objects
 
 Some manufacturers provide special variables inside their controllers in the
 form of proprietary objects or expand standard objects with proprietary
-properties. BAC0 supports both via two complementary approaches:
+properties. BAC0 supports them in two ways:
 
-1) Numeric IDs (no imports)
----------------------------
+1. numeric identifiers in request strings (no import needed for reads)
+2. vendor classes that register the vendor's object types and properties with bacpypes3
 
-Use numeric object and property identifiers directly in a request string:
-
-- ``@obj_142`` means a proprietary object type with ID 142
-- ``@prop_1032`` means a proprietary property identifier 1032
-
-Examples::
-
-    await bacnet.read('2:5 @obj_142 1 @prop_1032')
-    await bacnet.readMultiple('2:5 @obj_142 1 objectName @prop_1032')
-
-2) Class-based registration (import vendor classes)
----------------------------------------------------
-
-bacpypes3 uses real Python classes to define vendor extensions. Importing these
-classes registers the vendor information and enables named properties and
-objects. BAC0 re-exports known vendor classes for convenience. Import once at
-startup and bacpypes3 will “know what to do.”
-
-See: :doc:`BAC0.core.proprietary_objects`
-
-Quick examples::
-
-    # Johnson Controls (vendor_id 5)
-    from BAC0.core.proprietary_objects import JCIDeviceObject
-
-    dev = await BAC0.device('2:5', 5005, bacnet)
-    val = await dev.read_property('supervisory_device_online')
-
-    # Produal (vendor_id 783) proprietary object names
-    from BAC0.core.proprietary_objects import Produal783Config1
-    temp_sp_ll = await dev.read_property(('CONFIG1', 1, 'TEMPSP_LL'))
-
-Writing to proprietary properties
-*********************************
-
-When writing to a proprietary property with the raw string API you may see
-errors like ``TypeError: issubclass() arg 1 must be a class`` if bacpypes3
-doesn’t know how to encode the value. You must import the vendor classes so
-bacpypes3 knows the datatype and encoding for that proprietary property. Vendor
-context alone with numeric IDs is not sufficient.
-
-Examples::
-
-    # Via a device instance (vendor classes have been imported; vendor_id is passed automatically)
-    await dev.write_property(('device', 5005, 'supervisory_device_online'), True)
-
-    # Raw string syntax with numeric IDs (vendor classes must be imported)
-    await bacnet._write('2:5 device 5005 3653 true', vendor_id=5)
-
-Register vendor classes (bacpypes3 style)
------------------------------------------
-
-No dynamic class creation is needed. Simply import the vendor modules exposed
-by BAC0; the import registers everything:
-
-::
-
-    from BAC0.core.proprietary_objects import (
-        JCIDeviceObject,              # vendor_id 5
-        PrivaBVDeviceObject,          # vendor_id 105
-        Produal651Config,             # vendor_id 651
-        Produal783Config1, Produal783Config2,  # vendor_id 783
-    )
-
-Proprietary objects
--------------------
-
-Read by numeric IDs or by names (after import):
-
-::
-
-    # Numeric
-    await bacnet.read('2:5 140 1 objectName')
-    await bacnet.readMultiple('2:5 140 1 all')
-
-    # Named (after importing vendor classes)
-    name = await dev.read_property(('CONFIG1', 1, 'objectName'))
-
-Proprietary properties
+1) Numeric identifiers
 ----------------------
 
-Examples on a JCI device (vendor_id 5):
+``read``
+........
+Use the number of the object type and/or of the property. A property can also be written
+``@prop_<number>`` ::
 
-::
+    await bacnet.read('2:5 142 1 1032')            # object type 142, instance 1, property 1032
+    await bacnet.read('2:5 142 1 @prop_1032')
+    await bacnet.read('2:5 device 5005 3653')      # proprietary property of a standard object
 
-    # Named (after import)
-    model = await dev.read_property(('device', 5005, 'pcode'))
-    await dev.write_property(('device', 5005, 'supervisory_device_online'), True)
+.. note::
+    ``read`` doesn't accept the ``@obj_142`` form for the object type: use the number.
 
-Vendor context for reads and writes
------------------------------------
+``readMultiple``
+................
+``@obj_<number>`` or the number for the object type, ``@prop_<number>`` for properties ::
 
-- bacpypes3 resolves vendor context from the device info cache. On first
-    contact, BAC0 populates this cache (Who-Is/I-Am), so subsequent reads/writes
-    use the correct VendorInfo automatically.
-- When you use ``BAC0.device(...)``, the device’s vendor_id is known and passed
-    through; you don’t need to specify it.
-- With the raw string API, you usually don’t need to pass ``vendor_id`` either,
-    because the device_info_cache provides it. Supplying ``vendor_id=<id>`` is an
-    optional fallback if the cache hasn’t been populated yet.
-- Proprietary writes still require importing the vendor classes so bacpypes3
-    knows the datatypes and encodings; vendor context alone isn’t enough.
+    await bacnet.readMultiple('2:5 @obj_142 1 objectName @prop_1032')
+    await bacnet.readMultiple('2:5 142 1 all')
+    await bacnet.readMultiple('2000:31 device 5012 @prop_3653 analogInput:1106 presentValue units')
+
+``readMultiple`` looks for the object type in the vendor information of the device (from
+the bacpypes3 device info cache, filled when BAC0 first talks to the device). An object type
+unknown to bacpypes3 is refused, so proprietary object types need the vendor classes below.
+
+Writes
+......
+``@obj_<number>`` and ``@prop_<number>`` are accepted ::
+
+    await bacnet._write('2:5 @obj_142 1 @prop_1042 True')
+    await bacnet._write('2:5 device 5005 3653 True')
+
+To encode the value, bacpypes3 must know the datatype of the property, so the vendor
+classes must be imported (see below). Without them, the write fails (for example with
+``TypeError: issubclass() arg 1 must be a class``, or a log message saying you probably need
+to define proprietary objects and properties for this vendor).
+``_write`` has no ``vendor_id`` argument: bacpypes3 finds the vendor in its device info cache.
+
+2) Vendor classes
+-----------------
+
+bacpypes3 uses real Python classes to define vendor extensions. Importing a module of
+``BAC0.core.proprietary_objects`` registers its vendor information (VendorInfo), object
+types and properties. No other registration call is needed.
+
+==================== ========= ===============================================================
+Module               Vendor id Classes
+==================== ========= ===============================================================
+``jci_5``            5         ``JCIDeviceObject``, ``NetworkPortObject``,
+                               ``JCIAnalogInputObject``, ``JCIAnalogOutputObject``,
+                               ``JCIAnalogValueObject``
+``privablue_105``    105       ``PrivaBVDeviceObject``, ``NetworkPortObject``,
+                               ``PrivaBVAnalogInputObject``, ``PrivaBVAnalogOutputObject``,
+                               ``PrivaBVAnalogValueObject``
+``produal_651``      651       ``Config``
+``produal_783``      783       ``Config1``, ``Config2``
+==================== ========= ===============================================================
+
+Import from the module itself (the package ``BAC0.core.proprietary_objects`` doesn't
+re-export the classes) ::
+
+    from BAC0.core.proprietary_objects.jci_5 import JCIDeviceObject          # vendor 5
+    from BAC0.core.proprietary_objects.privablue_105 import PrivaBVDeviceObject  # vendor 105
+
+.. warning::
+    With BACpypes3 0.2.0, ``produal_651`` and ``produal_783`` fail to import
+    (``AttributeError: not a property identifier: ...``): their property names are refused by
+    bacpypes3. Use numeric identifiers for those devices.
+
+Named properties
+................
+After the import, the property names of the vendor can be used in ``readMultiple`` ::
+
+    from BAC0.core.proprietary_objects.jci_5 import JCIDeviceObject
+
+    await bacnet.readMultiple('2:5 device 5005 supervisory_device_online pcode')
+
+.. note::
+    ``bacnet.read``, ``bacnet._write`` and ``device.read_property`` only accept standard
+    property names or numbers: use the number of a proprietary property with them
+    (ex. ``3653`` for JCI ``supervisory_device_online``). The numbers are in the
+    ``ProprietaryPropertyIdentifier`` class of each module.
 
 Can proprietary objects be added to BAC0.device points?
 -------------------------------------------------------
 
-Not currently. BAC0 “points” map to presentValue-focused objects and metadata
-used by BAC0, which doesn’t generalize to arbitrary proprietary objects.
+Not currently. BAC0 "points" map to presentValue-focused objects and metadata
+used by BAC0, which doesn't generalize to arbitrary proprietary objects.
 Interact with proprietary objects directly via reads/writes as shown above.
 
-How to implement readMultiple with proprietary objects and properties
----------------------------------------------------------------------
+A proprietary property of the device object can be read through the device ::
 
-Use the ``@obj_`` and ``@prop_`` syntax when composing requests:
-
-::
-
-    await bacnet.readMultiple('2000:31 device 5012 @prop_3653 analogInput 1106 presentValue units')
+    await device['@prop_3653']     # same as device.read_property(('device', id, '3653'))
 
 How to find proprietary objects and properties
 ----------------------------------------------
 
-For a device or a point, list all properties:
+For a device or a point, list all properties (``bacnet_properties`` is an async property,
+no parentheses) ::
 
-::
+    props = await device.bacnet_properties
+    props = await point.bacnet_properties
 
-    props = await device.bacnet_properties()
-    # or
-    props = await point.bacnet_properties()
+This is equivalent to ``bacnet.readMultiple('addr object id all')``. Proprietary
+properties appear with a number as their name.
 
-This is equivalent to ``bacnet.readMultiple('addr object id all')``.
-
-.. note::
-   The values are cached. If the device changes and you need fresh data, refresh
-   first, then read again::
-
-       await device.update_bacnet_properties()
-       props = await device.bacnet_properties()
-
-   For points::
-
-       await point.update_bacnet_properties()
-       props = await point.bacnet_properties()
+The device is read again at every call. For a point, the values are cached; refresh with
+``await point.update_bacnet_properties()``.

@@ -82,6 +82,14 @@ BAC0.core.functions.Text module
    :undoc-members:
    :show-inheritance:
 
+BAC0.core.functions.EventEnrollment module
+------------------------------------------
+
+.. automodule:: BAC0.core.functions.EventEnrollment
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Module contents
 ---------------
 

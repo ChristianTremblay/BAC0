@@ -37,6 +37,14 @@ BAC0.core.devices.Trends module
    :undoc-members:
    :show-inheritance:
 
+BAC0.core.devices.Virtuals module
+---------------------------------
+
+.. automodule:: BAC0.core.devices.Virtuals
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Module contents
 ---------------
 

@@ -5,18 +5,18 @@ Histories in BAC0 were first introduced as the result of every reading the softw
 each points, to keep trace of what was going on. It is different from the BACnet TrendLog object
 that may be configured in a device to keep history records in the memory of the controller.
 
-Everytime a value is read in BAC0, the value will be stored in memory as what will be called
-from here : history.
+A value is added to the history of a point when:
 
-TrendLog will also being accessible but for now, let's focus on BAC0's histories.
+- the device is polled (by default, every point every 10 seconds, see the ``poll`` argument of
+  ``BAC0.device``)
+- you read it with ``await point.value`` (numeric, binary and multistate points)
+- a COV notification is received for a point subscription (see :doc:`cov`)
 
-BAC0 uses the Python Data Analysis library **pandas** [http://pandas.pydata.org/] to 
-maintain histories of point values over time.  All points are saved by BAC0 in a **pandas** 
-Series every 10 seconds (by default).  This means you will automatically have historical data 
-from the moment you connect to a BACnet device.
+When the pandas library (https://pandas.pydata.org/) is installed, the history of a point is
+a pandas Series. Without pandas, it is a dict ``{timestamp: value}``.
 
 Access the contents of a point's history is very simple.::
-    
+
     controller['pointName'].history
 
 Example ::
@@ -34,67 +34,67 @@ Example ::
     2017-03-30 12:52:20.204171    19.536366
     2017-03-30 12:52:30.593838    19.536366
     2017-03-30 12:52:40.421532    19.536366
-    dtype: float64
+    Name: Controller/Temperature, dtype: float64
 
+Timestamps are timezone aware (local time). The Series also carries ``units``, ``states``
+(``'analog'``, ``'binary'`` or ``'multistates'``), ``description`` and ``datatype``
+attributes.
 
-.. note:: 
+A DataFrame of many points (last values, no network read) ::
+
+    controller[['ZN-T', 'ZN-SP']]
+    controller.df(['ZN-T', 'ZN-SP'])
+
+To empty the histories: ``controller['pointName'].clear_history()`` or
+``controller.clear_histories()``.
+
+.. note::
     **pandas** is an extensive data analysis tool, with a vast array of data manipulation operators.
-    Exploring these is beyond the scope of this documentation.  Instead we refer you to this 
-    cheat sheet [https://github.com/pandas-dev/pandas/blob/master/doc/cheatsheet/Pandas_Cheat_Sheet.pdf] and 
-    the pandas website [http://pandas.pydata.org/].
+    Exploring these is beyond the scope of this documentation.  Instead we refer you to the
+    pandas website (https://pandas.pydata.org/).
 
 History Size
 --------------
-By default, BAC0 provides an unlimited history_size per points (number of records). But it could be 
+By default, BAC0 provides an unlimited history_size per points (number of records). But it could be
 useful in certain cases when the script will run for a long period of time and you want to keep
 control over memory ::
 
-    dev = BAC0.device('2:4',4,bacnet,history_size=2)
+    dev = await BAC0.device('2:4', 4, bacnet, history_size=2)
     # or after...
     dev.update_history_size(100)
-    # or just on one point : 
+    # or just on one point :
     dev['point'].properties.history_size = 30
 
 Resampling data
---------------- 
+---------------
 One common task associated with point histories is preparing it for use with other tools.
-This usually involves (as a first step) changing the frequency of the data samples - called 
+This usually involves (as a first step) changing the frequency of the data samples - called
 **resampling** in pandas terminology.
 
-Since the point histories are standard pandas data structures (DataFrames, and Series), you can 
+Since the point histories are standard pandas data structures (DataFrames, and Series), you can
 manipulate the data with pandas operators, as follows.::
 
-    # code snipet showing use of pandas operations on a BAC0 point history.
-   
-    # Resample (consider the mean over a period of 1 min)    
-    tempPieces = {
-            '102_ZN-T' : local102['ZN-T'].history.resample('1min'),
-            '102_ZN-SP' : local102['ZN-SP'].history.resample('1min'),
-            '104_ZN-T' : local104['ZN-T'].history.resample('1min'),
-            '104_ZN-SP' : local104['ZN-SP'].history.resample('1min'),
-            '105_ZN-T' : local105['ZN-T'].history.resample('1min'),
-            '105_ZN-SP' : local105['ZN-SP'].history.resample('1min'),
-            '106_ZN-T' : local106['ZN-T'].history.resample('1min'),
-            '106_ZN-SP' : local106['ZN-SP'].history.resample('1min'),
-            '109_ZN-T' : local109['ZN-T'].history.resample('1min'),
-            '109_ZN-SP' : local109['ZN-SP'].history.resample('1min'),
-            '110_ZN-T' : local110['ZN-T'].history.resample('1min'),
-            '110_ZN-SP' : local110['ZN-SP'].history.resample('1min'),    
-           }
-    # Remove any NaN values
-    temp_pieces = pd.DataFrame(tempPieces).fillna(method = 'ffill').fillna(method = 'bfill')
-    
-    # Create a new column in the DataFrame which is the error between setpoint and temperature
-    temp_pieces['Erreur_102'] = temp_pieces['102_ZN-T'] - temp_pieces['102_ZN-SP']
-    temp_pieces['Erreur_104'] = temp_pieces['104_ZN-T'] - temp_pieces['104_ZN-SP']
-    temp_pieces['Erreur_105'] = temp_pieces['105_ZN-T'] - temp_pieces['105_ZN-SP']
-    temp_pieces['Erreur_106'] = temp_pieces['106_ZN-T'] - temp_pieces['106_ZN-SP']
-    temp_pieces['Erreur_109'] = temp_pieces['109_ZN-T'] - temp_pieces['109_ZN-SP']
-    temp_pieces['Erreur_110'] = temp_pieces['110_ZN-T'] - temp_pieces['110_ZN-SP']
+    import pandas as pd
 
-    # Create a new dataframe from results and show some statistics    
-    temp_erreurs = temp_pieces[['Erreur_102', 'Erreur_104', 'Erreur_105', 'Erreur_106', 'Erreur_109', 'Erreur_110']]
-    temp_erreurs.describe()
+    # Resample (mean over a period of 1 min)
+    temp_pieces = pd.DataFrame({
+        '102_ZN-T': local102['ZN-T'].history.resample('1min').mean(),
+        '102_ZN-SP': local102['ZN-SP'].history.resample('1min').mean(),
+        '104_ZN-T': local104['ZN-T'].history.resample('1min').mean(),
+        '104_ZN-SP': local104['ZN-SP'].history.resample('1min').mean(),
+    })
+
+    # Fill missing values
+    temp_pieces = temp_pieces.ffill().bfill()
+
+    # Error between temperature and setpoint
+    temp_pieces['Error_102'] = temp_pieces['102_ZN-T'] - temp_pieces['102_ZN-SP']
+    temp_pieces['Error_104'] = temp_pieces['104_ZN-T'] - temp_pieces['104_ZN-SP']
+
+    # Statistics
+    temp_pieces[['Error_102', 'Error_104']].describe()
+
+.. _trendlog:
 
 TrendLog
 ========
@@ -106,55 +106,36 @@ taking records every 10 minutes instead of every 2 minutes will give 5 times lon
 Using a total of 2000 number of records, it will represent almost 14 days (10 min) vs less than 3 days
 (2 min).
 
-BAC0 supports the reading of TrendLog objects and will convert the records to pandas Series if possible.
-This will allow to use **pandas** syntax over histories and make analysis easier for the user.
+TrendLog objects of a device
+----------------------------
+When BAC0 builds a device, it also creates a TrendLog object for each trendLog of the device,
+and reads its name, description, record count, buffer size and log interval ::
 
-TrendLog objects have also been made compatible with the format required to be added as Bokeh Chart
-in the web interface.::
+    device.trendlogs              # list of TrendLog objects
+    list(device.trendlogs_names)  # their names
+    trend = device['TL-ZN-T']     # find one by name
+    trend.properties              # name, description, record_count, buffer_size, ...
 
-   # Manually create a TrendLog
-   import BAC0
-   bacnet = BAC0.start()
-   device = await BAC0.device('2:5',5,bacnet)
+A TrendLog can also be created manually from its instance ::
 
-   # Given a TrendLog object at address 1 for device
-   trend = BAC0.TrendLog(1,device)
+    trend = BAC0.TrendLog(1, device)
+    await trend.update_properties()
 
-    # Retrieve pandas Series
-    await trend.history
+Reading the records
+-------------------
+``await trend.history`` is meant to read the log buffer and return a pandas Series.
 
-   # Adding this object to live trends
-   trend.chart()
+.. warning::
+    In this version, ``await trend.history`` fails with ``ValueError: not enough values to
+    unpack``: it asks ``readRange`` for ``trendLog:1``, a form ``readRange`` doesn't accept.
+    Until this is fixed, read the log buffer with ``readRange`` and the
+    ``trendLog 1`` form (two words) ::
 
-Example: fetch multiple TrendLogs via a router and export to Excel
-------------------------------------------------------------------
+        records = await bacnet.readRange(
+            f"{device.properties.address} trendLog 1 logBuffer",
+            range_params=('p', 1, None, None, 100),   # first 100 records
+        )
+        for record in records:
+            print(record.timestamp, record.logDatum, record.statusFlags)
 
-The following example shows how to reach a remote BACnet network through a router,
-collect multiple TrendLogs from a device, and export them to a single Excel file::
-
-    import BAC0
-    bacnet = BAC0.start(ip='192.168.142.20/24')
-    await bacnet.use_router(('192.168.142.1:47808', 65001))
-    salle = await BAC0.device('65001:7', 5207, bacnet)
-
-    a = (await salle.trendlogs[0].history, salle.trendlogs[0].properties.name)
-    b = (await salle.trendlogs[1].history, salle.trendlogs[1].properties.name)
-    c = (await salle.trendlogs[2].history, salle.trendlogs[2].properties.name)
-    d = (await salle.trendlogs[3].history, salle.trendlogs[3].properties.name)
-    e = (await salle.trendlogs[4].history, salle.trendlogs[4].properties.name)
-    f = (await salle.trendlogs[5].history, salle.trendlogs[5].properties.name)
-    g = (await salle.trendlogs[6].history, salle.trendlogs[6].properties.name)
-    h = [a,b,c,d,e,f,g]
-
-    import pandas as pd
-    df = pd.DataFrame()
-    for each in h:
-         his, name = each
-         df.insert(0, name, his)
-         # his.to_csv(f'{name}.csv')  # optional: save each series to CSV
-    df.to_excel('all.xlsx')
-
-.. note::
-    ``trend.history`` is asynchronous and returns a pandas Series. Ensure pandas is
-    installed and await the history before using it. You can iterate ``device.trendlogs``
-    to discover available logs and their names via ``.properties.name``.
+    See :doc:`read` for the ``range_params`` options.

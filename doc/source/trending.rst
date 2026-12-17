@@ -12,12 +12,11 @@ Note: The legacy Bokeh-based web interface has been removed from BAC0. Use Influ
 
 Matplotlib
 ----------
-Matplotlib_ is a well known data plotting library for Python. As BAC0's historical point data 
-are pandas Series and DataFrames, it's possible to use Matplotlib with BAC0.
-i.e. Showing a chart using matplotlib::
+Matplotlib_ is a well known data plotting library for Python. When pandas is installed, BAC0's
+point histories are pandas Series, so they can be plotted directly (matplotlib must be
+installed). In a Jupyter notebook::
 
-    %matplotlib notebook
-    # or matplotlib inline for a basic interface
+    %matplotlib inline
     controller['nvoAI1'].history.plot()
 
 |matplotlib|
@@ -32,9 +31,15 @@ Live trends with InfluxDB
 BAC0 can periodically write point values to InfluxDB and you can create live charts in the InfluxDB UI or Grafana.
 For step-by-step setup, data model, write cadence, and dashboard examples, see :ref:`database_influxdb`.
 
+The trend list
+--------------
+``point.chart()`` and ``trend.chart()`` add a point or a TrendLog to ``bacnet.trends``, a list
+that was used by the former web interface. ``chart(remove=True)`` removes it.
+``bacnet.add_trend(point)`` and ``bacnet.remove_trend(point)`` do the same. Nothing in BAC0
+uses this list anymore: InfluxDB receives the values of every point of every registered
+device, whether it is in the list or not.
+
 
 .. |matplotlib| image:: images/matplotlib.png
-.. _Jupyter : http://jupyter.org
-.. _Matplotlib : http://matplotlib.org
-.. _Seaborn : http://seaborn.pydata.org
-.. _berryconda : https://github.com/jjhelmus/berryconda
+.. _Matplotlib : https://matplotlib.org
+.. _Seaborn : https://seaborn.pydata.org

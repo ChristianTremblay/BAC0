@@ -20,6 +20,22 @@ BAC0.core.devices.local.object module
    :undoc-members:
    :show-inheritance:
 
+BAC0.core.devices.local.factory module
+--------------------------------------
+
+.. automodule:: BAC0.core.devices.local.factory
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+BAC0.core.devices.local.trendLogs module
+----------------------------------------
+
+.. automodule:: BAC0.core.devices.local.trendLogs
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Module contents
 ---------------
 
