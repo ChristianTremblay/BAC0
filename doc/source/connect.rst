@@ -97,7 +97,7 @@ Optional packages that improve the experience (see :ref:`installing-bac0`):
 Asynchronous programming
 **************************
 BAC0 is based on bacpypes3 which relies on asyncio. Calls that read from the network are
-async and must be awaited. Some functions (like ``bacnet.discover()``) are fire-and-forget
+async and must be awaited. Some functions (like ``bacnet.discover()`` or ``bacnet.write()``) are fire-and-forget
 helpers that schedule the work in the background. See
 :ref:`awaitable-or-not` for the complete list and how to wait for completion.
 

@@ -11,6 +11,7 @@ A key building block for point simulation.
 """
 
 import asyncio
+import inspect
 import time
 from random import random
 import typing as t
@@ -112,6 +113,16 @@ class Task(object):
     async def task(self):
         raise NotImplementedError("Must be implemented")
 
+    async def _call_fn(self):
+        """
+        Call self.fn with self.args (or without arguments when args is None).
+        Works with plain functions and coroutine functions.
+        """
+        result = self.fn() if self.args is None else self.fn(self.args)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
     async def execute(self):
         if self.delay > 0:
             self.log(
@@ -169,10 +180,8 @@ class Task(object):
                 await asyncio.sleep(self.delay - (random() / 10))
         else:  # one shot
             self.log(f"Running one shot task {self.name} (id:{self.id})", level="info")
-            if self.fn and self.args is not None:
-                await self.fn(self.args)
-            elif self.fn:
-                await self.fn()
+            if self.fn is not None:
+                await self._call_fn()
             else:
                 if self._kwargs is not None:
                     await self.task(**self._kwargs)
@@ -244,8 +253,8 @@ class Task(object):
 @note_and_log
 class OneShotTask(Task):
     def __init__(self, fn=None, args=None, name=None):
-        self.fn = fn
-        self.name = name or fn.__name__
+        name = name or fn.__name__
+        # Task.__init__ resets self.args, so set args after calling it
+        super().__init__(fn=fn, name=name, delay=0)
         self.args = args
         Task._log.debug(f"Creating OneShotTask {self.name} with args: {self.args}")
-        super().__init__(fn=self.fn, name=self.name, delay=0)

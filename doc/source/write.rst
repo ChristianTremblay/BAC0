@@ -60,17 +60,17 @@ When no priority is given, the device uses its default (priority 16 for a comman
 
 Write to a simple property
 ---------------------------
-To write and wait for the answer ::
+To write without waiting, call ``write``. It schedules the write in a background task
+and returns immediately (it is not a coroutine, so don't await it) ::
+
+    bacnet.write('2:5 analogValue 1 presentValue 100 - 8')
+
+Errors in the background write are not returned to you. To write and wait for the answer,
+use ``_write`` ::
 
     await bacnet._write('2:5 analogValue 1 presentValue 100 - 8')
 
-``_write`` takes only the request string.
-
-.. warning::
-    ``bacnet.write('...')`` is meant to schedule the write in the background, but it
-    currently fails: the background task calls ``_write`` without the request string and
-    raises a ``TypeError`` (visible only as an asyncio "Task exception was never
-    retrieved" message). Use ``await bacnet._write('...')``.
+``write`` and ``_write`` take only the request string.
 
 Write text (values with spaces)
 -------------------------------

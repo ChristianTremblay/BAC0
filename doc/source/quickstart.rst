@@ -53,7 +53,7 @@ when you need to wait for completion.
 Function                             Behaviour                              To wait for completion
 ==================================== ====================================== =========================================================
 ``bacnet.discover(...)``             starts discovery in the background     ``await bacnet._discover(...)``
-``bacnet.write("...")``              currently broken (see :doc:`write`)    ``await bacnet._write("...")``
+``bacnet.write("...")``              schedules the write in the background  ``await bacnet._write("...")``
 ``bacnet.disconnect()``              returns an ``asyncio.Task``            ``await bacnet.disconnect()``
 ``dev["point"] = value``             schedules a write/override/simulation  ``await dev["point"].write(...)``, ``.ovr()``, ``.sim()``
 ``dev["point"].poll(...)``           starts/stops polling in the background (nothing to wait for)

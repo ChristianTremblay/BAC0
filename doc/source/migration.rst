@@ -33,7 +33,7 @@ Old (synchronous)                    Now
 ``bacnet.devices``                   ``await bacnet.devices`` (prints a table, needs rich)
 ``bacnet.read('...')``               ``await bacnet.read('...')``
 ``bacnet.readMultiple('...')``       ``await bacnet.readMultiple('...')``
-``bacnet.write('...')``              ``await bacnet._write('...')``
+``bacnet.write('...')``              ``bacnet.write('...')`` runs in the background; ``await bacnet._write('...')`` to wait for the result
 ``bacnet.writeMultiple(...)``        not available: one ``_write`` per property
 ``BAC0.device('2:5', 5, bacnet)``    ``await BAC0.device('2:5', 5, bacnet)``
 ``dev['point'].value``               ``await dev['point'].value``

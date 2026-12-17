@@ -85,3 +85,23 @@ async def test_RevertSimulation(network_and_devices: AsyncGenerator):
     new_value = await test_device["AI"].value #noqa F841
     assert not test_device.read_property(("analogInput", 0, "outOfService"))
     assert (new_value - 99.9) < 0.01
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_write_fire_and_forget(network_and_devices: AsyncGenerator):
+    # bacnet.write() schedules _write() in a DoOnce task
+    loop, bacnet, device_app, device30_app, test_device, test_device_30 = (
+        network_and_devices
+    )
+    point = test_device["AV"]
+    address = test_device.properties.address
+    request = f"{address} {point.properties.type} {point.properties.address} presentValue 33.3 - 8"
+    bacnet.write(request)
+    for _ in range(20):
+        await asyncio.sleep(0.25)
+        value = await bacnet.read(
+            f"{address} {point.properties.type} {point.properties.address} presentValue"
+        )
+        if abs(value - 33.3) < 0.01:
+            break
+    assert abs(value - 33.3) < 0.01
