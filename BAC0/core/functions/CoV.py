@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import inspect
 import typing as t
 from asyncio import Task
@@ -51,45 +52,52 @@ class COVSubscription:
                 self.lifetime,
             ) as scm:
                 cov_fini_task_monitor = asyncio.create_task(self.cov_fini.wait())
-                while not self.cov_fini.is_set():
-                    incoming: asyncio.Future = asyncio.ensure_future(scm.get_value())
-                    done, _ = await asyncio.wait(
-                        [
-                            incoming,
-                            cov_fini_task_monitor,
-                        ],
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if self.cov_fini.is_set():
-                        incoming.cancel()
-                        break
-
-                    if incoming in done:
-                        property_identifier, property_value = incoming.result()
-                        self._lite._log.debug(
-                            f"COV notification received for {self.address}|{self.obj_identifier} | {property_identifier} -> {type(property_identifier)} with value {property_value} | {property_value} -> {type(property_value)}"
+                try:
+                    while not self.cov_fini.is_set():
+                        incoming: asyncio.Future = asyncio.ensure_future(scm.get_value())
+                        done, _ = await asyncio.wait(
+                            [
+                                incoming,
+                                cov_fini_task_monitor,
+                            ],
+                            return_when=asyncio.FIRST_COMPLETED,
                         )
-                        if self.callback is not None:
+                        if self.cov_fini.is_set():
+                            incoming.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await incoming
+                            break
+
+                        if incoming in done:
+                            property_identifier, property_value = incoming.result()
                             self._lite._log.debug(
-                                f"Calling callback for {property_identifier}"
+                                f"COV notification received for {self.address}|{self.obj_identifier} | {property_identifier} -> {type(property_identifier)} with value {property_value} | {property_value} -> {type(property_value)}"
                             )
-                            if inspect.iscoroutinefunction(self.callback):
-                                asyncio.create_task(
+                            if self.callback is not None:
+                                self._lite._log.debug(
+                                    f"Calling callback for {property_identifier}"
+                                )
+                                if inspect.iscoroutinefunction(self.callback):
+                                    asyncio.create_task(
+                                        self.callback(
+                                            property_identifier=property_identifier,
+                                            property_value=property_value,
+                                        )
+                                    )
+                                elif hasattr(self.callback, "__call__"):
                                     self.callback(
                                         property_identifier=property_identifier,
                                         property_value=property_value,
                                     )
-                                )
-                            elif hasattr(self.callback, "__call__"):
-                                self.callback(
-                                    property_identifier=property_identifier,
-                                    property_value=property_value,
-                                )
-                            else:
-                                self._lite._log.error(
-                                    f"Callback {self.callback} is not callable"
-                                )
-                await cov_fini_task_monitor
+                                else:
+                                    self._lite._log.error(
+                                        f"Callback {self.callback} is not callable"
+                                    )
+                finally:
+                    if not cov_fini_task_monitor.done():
+                        cov_fini_task_monitor.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await cov_fini_task_monitor
         except Exception as e:
             self._lite._log.error(f"Error in COV subscription : {e}")
 
