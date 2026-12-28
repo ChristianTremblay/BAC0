@@ -30,6 +30,7 @@ jobs:
       run: |
         pip install pandas
         pip install rich
+        pip install textual plotext
         pip install influxdb_client[async]
         pip install python-dotenv
         pip install pytest
