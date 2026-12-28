@@ -207,8 +207,8 @@ Then simply::
     async with BAC0.start() as bacnet:
         ...
 
-The values taken from the environment are written to the log when BAC0 starts
-(``Using from environment : ...``). An invalid value (ex. ``BAC0_PORT=abc``) stops the start
+The variables taken from the environment are listed in the startup banner
+(``From env``, see :ref:`startup-banner`). An invalid value (ex. ``BAC0_PORT=abc``) stops the start
 with an error naming the variable. Empty values are ignored.
 
 The same ``.env`` file can also hold the InfluxDB connection variables (see :ref:`database`).
@@ -231,8 +231,7 @@ network) from a JSON definition used by bacpypes3:
 2. otherwise ``~/.BAC0/device.json``, if it exists
 3. otherwise the default file bundled with BAC0 (``BAC0/core/app/device.json``)
 
-The log tells you which one is used (``Using JSON Stored in user folder ~/.BAC0`` or
-``Using default JSON configuration file``).
+The startup banner tells you which one is used (``Config``, see :ref:`startup-banner`).
 
 This file matters because it defines everything that is **not** a connection parameter,
 and these properties directly affect how BAC0 communicates:

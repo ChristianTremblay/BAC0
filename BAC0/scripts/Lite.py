@@ -54,11 +54,21 @@ from ..core.io.IOExceptions import (
 from ..core.io.Read import ReadProperty
 from ..core.io.Simulate import Simulation
 from ..core.io.Write import WriteProperty
-from ..core.utils.lookfordependency import influxdb_if_available, rich_if_available
+from ..core.utils.lookfordependency import (
+    check_dependencies,
+    influxdb_if_available,
+    rich_if_available,
+)
 
 # from ..core.io.asynchronous.Write import WriteProperty
 from ..core.utils.env import connect_args_from_env
-from ..core.utils.display import devices_table, get_console, install_rich_repl
+from ..core.utils.display import (
+    devices_table,
+    get_console,
+    install_rich_repl,
+    startup_panel,
+    startup_text,
+)
 from ..core.utils.notes import note_and_log
 from ..infos import __version__ as version
 
@@ -125,14 +135,12 @@ class Lite(
         **params,
     ) -> None:
         self._initialized = False
+        # The versions, address and mode are shown in one startup banner
+        # (_log_startup) once the application is running.
         self.log(
-            f"Starting Asynchronous BAC0 version {version} ({self.__module__.split('.')[-1]})",
-            level="info",
-        )
-        self.log(f"Using bacpypes3 version {bacpypes_version}", level="info")
-        self.log("Use BAC0.log_level to adjust verbosity of the app.", level="info")
-        self.log(
-            "Ex. BAC0.log_level('silence') or BAC0.log_level('error')", level="info"
+            f"Starting Asynchronous BAC0 version {version} ({self.__module__.split('.')[-1]})"
+            f" with bacpypes3 version {bacpypes_version}",
+            level="debug",
         )
 
         self.log("Configurating app", level="debug")
@@ -167,7 +175,7 @@ class Lite(
         if from_env:
             self.log(
                 f"Using from environment : {', '.join(f'{k} ({v})' for k, v in from_env.items())}",
-                level="info",
+                level="debug",
             )
         ip = env_args["ip"]
         port = env_args["port"]
@@ -200,8 +208,9 @@ class Lite(
             if not port:
                 port = 47808
             ip_addr = Address(f"{ip}/{mask}:{port}")
-        self._log.info(
-            f"Using ip : {ip_addr}/{mask} on port {ip_addr.addrPort} | broadcast : {ip_addr.addrBroadcastTuple[0]}"
+        self.log(
+            f"Using ip : {ip_addr}/{mask} on port {ip_addr.addrPort} | broadcast : {ip_addr.addrBroadcastTuple[0]}",
+            level="debug",
         )
 
         Base.__init__(
@@ -212,7 +221,8 @@ class Lite(
             bdtable=bdtable,
             **params,
         )
-        self.log(f"Device instance (id) : {self.Boid}", level="info")
+        self.log(f"Device instance (id) : {self.Boid}", level="debug")
+        self._log_startup(ip_addr, from_env)
         self.bokehserver = False
         self._points_to_trend = weakref.WeakValueDictionary()
 
@@ -492,10 +502,43 @@ class Lite(
         while not self._initialized:
             await asyncio.sleep(0.1)
         await asyncio.sleep(1)  # just to be sure we are ready
-        self._log.info(
-            f"{self.localObjName}|{self.Boid} connected. Entering context manager."
+        self.log(
+            f"{self.localObjName}|{self.Boid} connected. Entering context manager.",
+            level="debug",
         )
         return self
+
+    def _log_startup(self, ip_addr: Address, from_env: t.Dict[str, str]) -> None:
+        """
+        One INFO record for the start: a panel on a rich console, one text line
+        for the file and plain consoles.
+        """
+        if self.bbmdAddress is not None:
+            mode, bbmd = "foreign device", f"{self.bbmdAddress} (TTL {self.bbmdTTL} s)"
+        elif self.bdtable:
+            mode, bbmd = "BBMD", ", ".join(str(each) for each in self.bdtable)
+        else:
+            mode, bbmd = "normal", None
+        config_file = getattr(self.this_application, "config_file", None)
+        info = {
+            "version": version,
+            "bacpypes3": bacpypes_version,
+            "name": self.localObjName,
+            "device_id": self.Boid,
+            "address": f"{ip_addr.addrTuple[0]}/{ip_addr.network.prefixlen}:{ip_addr.addrPort}",
+            "broadcast": ip_addr.addrBroadcastTuple[0],
+            "mode": mode,
+            "bbmd": bbmd,
+            "config_file": config_file,
+            "from_env": sorted(from_env.values()),
+            # textual and plotext installed (BAC0[tui])
+            "dashboard": check_dependencies(["textual", "plotext"]),
+        }
+        self.log(
+            startup_text(info),
+            level="info",
+            rich=startup_panel(info) if RICH else None,
+        )
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self._disconnect()

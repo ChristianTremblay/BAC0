@@ -262,7 +262,7 @@ class Base:
 
             try:
                 Base._used_ips.add(self.localIPAddr)
-                self.log(f"Registered as {app_type} | mode {mode}", level="info")
+                self.log(f"Registered as {app_type} | mode {mode}", level="debug")
                 self._started = True
             except OSError as error:
                 self.log(f"Error opening socket: {error}", level="warning")
@@ -298,7 +298,7 @@ class Base:
         # self.t.join()
         self._started = False
         Base._used_ips.discard(self.localIPAddr)
-        self.log("BACnet stopped", level="info")
+        self.log("BACnet stopped", level="debug")
 
     @property
     def routing_table(self):

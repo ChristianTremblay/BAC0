@@ -27,19 +27,51 @@ RICH, rich = rich_if_available()
 if RICH:
     from rich.logging import RichHandler
     from rich.console import Console  # Use Console bound to desired stream
+    from rich.highlighter import ReprHighlighter
+    from rich.theme import Theme
+
+    class BACnetHighlighter(ReprHighlighter):
+        """
+        rich's default highlighting (numbers, IP addresses, strings...) plus
+        BACnet object identifiers: analogInput:1, analog-input:1, device,5004.
+        """
+
+        highlights = ReprHighlighter.highlights + [
+            r"(?P<bacnet_object>\b[a-z]+(?:-[a-z]+|[A-Z][a-z]+)*[:,]\d+\b)",
+        ]
+
+    BAC0_THEME = Theme({"repr.bacnet_object": "bold cyan"})
 
     # One console per stream, shared by every BAC0 logger (and by tables
     # printed by BAC0), so output is not interleaved by competing consoles.
-    STDOUT_CONSOLE = Console(file=sys.stdout)
-    STDERR_CONSOLE = Console(file=sys.stderr)
+    STDOUT_CONSOLE = Console(file=sys.stdout, theme=BAC0_THEME)
+    STDERR_CONSOLE = Console(file=sys.stderr, theme=BAC0_THEME)
+
+    class BAC0RichHandler(RichHandler):
+        """
+        RichHandler that can print a rich renderable instead of the message:
+        log with ``extra={"rich": renderable}``. The text message still goes to
+        the other handlers (file, plain console), and levels apply as usual.
+        """
+
+        def emit(self, record: logging.LogRecord) -> None:
+            renderable = getattr(record, "rich", None)
+            if renderable is None:
+                super().emit(record)
+                return
+            try:
+                self.console.print(renderable)
+            except Exception:
+                self.handleError(record)
 
     def _rich_handler(console: "Console") -> logging.Handler:
-        handler = RichHandler(
+        handler = BAC0RichHandler(
             console=console,
             log_time_format="%H:%M:%S",
             omit_repeated_times=True,
             rich_tracebacks=True,
             markup=False,
+            highlighter=BACnetHighlighter(),
         )
         # RichHandler draws time, level and caller itself: message only.
         handler.setFormatter(logging.Formatter("{message}", style="{"))
@@ -323,9 +355,19 @@ def note_and_log(cls):
             cls._log.debug(f"{args!r}")
             cls._log.debug("=" * width)
 
-    def log(self, note, *, level: t.Union[str, int] = logging.DEBUG, _stacklevel=2):
+    def log(
+        self,
+        note,
+        *,
+        level: t.Union[str, int] = logging.DEBUG,
+        rich=None,
+        _stacklevel=2,
+    ):
         """
         Add a log entry...no note
+
+        :param rich: optional rich renderable shown on a rich console in place
+            of the text. The text is still used by the file and plain handlers.
         """
         if not note:
             raise ValueError("Provide something to log")
@@ -333,7 +375,8 @@ def note_and_log(cls):
             level = convert_level(level)
         # stacklevel makes the record point at the caller of log()/note(),
         # not at this wrapper, so handlers show the real file and line.
-        cls._log.log(level, note, stacklevel=_stacklevel)
+        extra = {"rich": rich} if rich is not None else None
+        cls._log.log(level, note, stacklevel=_stacklevel, extra=extra)
 
     def note(self, note, *, level=logging.INFO, log=True):
         """

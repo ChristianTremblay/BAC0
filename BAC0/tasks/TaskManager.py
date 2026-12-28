@@ -24,10 +24,10 @@ from ..core.utils.notes import note_and_log
 
 
 async def stopAllTasks():
-    Task._log.info("Stopping all tasks")
+    Task._log.debug("Stopping all tasks")
     for each in Task.tasks:
         each.aio_task.cancel()
-    Task._log.info("Ok all tasks stopped")
+    Task._log.debug("Ok all tasks stopped")
     await Task.clean_tasklist(all=True)
     return True
 
@@ -126,7 +126,7 @@ class Task(object):
     async def execute(self):
         if self.delay > 0:
             self.log(
-                f"Installing recurring task {self.name} (id:{self.id})", level="info"
+                f"Installing recurring task {self.name} (id:{self.id})", level="debug"
             )
             while True:
                 self.count += 1
@@ -179,7 +179,7 @@ class Task(object):
                 self.next_execution = time.time() + self.delay
                 await asyncio.sleep(self.delay - (random() / 10))
         else:  # one shot
-            self.log(f"Running one shot task {self.name} (id:{self.id})", level="info")
+            self.log(f"Running one shot task {self.name} (id:{self.id})", level="debug")
             if self.fn is not None:
                 await self._call_fn()
             else:

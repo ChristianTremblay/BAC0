@@ -49,6 +49,7 @@ class BAC0Application:
     def update_config(
         self, cfg: Dict[str, Any], json_file: Optional[str]
     ) -> Dict[str, Any]:
+        self.config_file = json_file
         if json_file is None:
             if os.path.exists(
                 os.path.join(os.path.expanduser("~"), ".BAC0", "device.json")
@@ -56,13 +57,15 @@ class BAC0Application:
                 json_file = os.path.join(
                     os.path.expanduser("~"), ".BAC0", "device.json"
                 )
-                self.log("Using JSON Stored in user folder ~/.BAC0", level="info")
+                self.log("Using JSON Stored in user folder ~/.BAC0", level="debug")
+                self.config_file = "~/.BAC0/device.json"
 
             else:
                 json_file = os.path.join(
                     os.path.dirname(os.path.abspath(__file__)), "device.json"
                 )
-                self.log("Using default JSON configuration file", level="info")
+                self.log("Using default JSON configuration file", level="debug")
+                self.config_file = "default device.json (BAC0)"
         with open(json_file, "r") as file:
             base_cfg = json.load(file)
 

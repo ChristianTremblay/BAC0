@@ -54,8 +54,7 @@ It will contain warnings by default until you change the level.
 
 Each line has the format ``date time - LEVEL | logger | module:line | message`` ::
 
-    2026-03-12 09:14:02,118 - INFO    | BAC0_Root.BAC0.scripts.Lite.Lite | Lite:130 | Starting Asynchronous BAC0 version 2026.xx.xx (Lite)
-    2026-03-12 09:14:02,190 - INFO    | BAC0_Root.BAC0.scripts.Lite.Lite | Lite:217 | Device instance (id) : 3056544
+    2026-03-12 09:14:02,190 - INFO    | BAC0_Root.BAC0.scripts.Lite.Lite | Lite:531 | BAC0 2026.xx.xx (bacpypes3 0.x.x) | bacnet | device 3056544 | 192.168.1.10/24:47808 broadcast 192.168.1.255 | mode normal
     2026-03-12 09:14:10,402 - INFO    | BAC0_Root.BAC0.core.devices.Device.Device | Device:197 | Changing 5004 state to RPMDeviceConnected
     2026-03-12 09:14:12,871 - INFO    | BAC0_Root.BAC0.core.devices.Device.Device | Device:545 | Device 5004:[Controller] found... building points list
 
@@ -65,8 +64,34 @@ was written.
 Console
 --------
 When `rich <https://github.com/Textualize/rich>`_ is installed, the console uses it: time,
-colored level, message, and the ``file:line`` that wrote it on the right. Without rich, the
-console uses the same format as the file.
+colored level, message, and the ``file:line`` that wrote it on the right. Numbers, IP
+addresses and BACnet object identifiers (``analogInput:1``, ``device,5004``) are
+highlighted. Without rich, the console uses the same format as the file.
+
+.. _startup-banner:
+
+Startup banner
+--------------
+When a BAC0 application starts, one INFO message summarizes it: BAC0 and bacpypes3
+versions, object name and device instance, address and broadcast, mode (normal, foreign
+device with its BBMD, or BBMD with its table), the device.json used, the variables
+taken from the environment, and the command that opens the :doc:`dashboard` (with
+``pip install "BAC0[tui]"`` when textual and plotext are not installed). With rich it is
+shown as a panel::
+
+    ┌─ BAC0 2026.xx.xx  bacpypes3 0.x.x ─────────────────────────────────────────┐
+    │    Device  bacnet  device,3056544                                          │
+    │   Address  192.168.1.10/24:47808                                           │
+    │ Broadcast  192.168.1.255                                                   │
+    │      Mode  normal                                                          │
+    │    Config  ~/.BAC0/device.json                                             │
+    │ Dashboard  await BAC0.dashboard(bacnet, globals())                         │
+    │ BAC0.log_level('error' | 'info' | 'debug' | 'silence') to change verbosity │
+    └────────────────────────────────────────────────────────────────────────────┘
+
+The log file and a console without rich get the same information on one line (see above).
+Like any INFO message, it is hidden by ``BAC0.log_level('silence')`` or ``'error'``. The
+details (IP, JSON file, recurring tasks...) are logged at DEBUG level.
 
 .. _rich-repl:
 

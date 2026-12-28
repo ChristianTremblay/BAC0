@@ -30,6 +30,7 @@ try:
     from .core.utils.notes import update_log_level as log_level  # noqa: F401
     from .infos import __version__ as version  # noqa: F401
     from .scripts.Base import Base  # noqa: F401
+    from .scripts.Dashboard import dashboard  # noqa: F401
 
     # New preferred way to start
     # Kept for compatibility

@@ -1,6 +1,6 @@
 [project]
 name = "BAC0"
-version = "2026.12.17"
+version = "2026.12.27"
 description = "BACnet Scripting Framework for testing DDC Controls"
 authors = [{name = "Christian Tremblay", email = "christian.tremblay@servisys.com"}]
 readme = "README.md"
@@ -12,11 +12,17 @@ license = { text = "LGPL-3.0" }
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
+[project.scripts]
+# Start BAC0 and open the dashboard (same as python -m BAC0)
+bac0 = "BAC0.__main__:run"
+
 [project.urls]
 Homepage = "https://github.com/ChristianTremblay/BAC0"
 
 [project.optional-dependencies]
 extras = ["pandas", "influxdb_client[async]", "aiohttp", "rich", "pytest-asyncio", "coverage", "types-pytz"]
+# Terminal dashboard: BAC0.dashboard(bacnet)
+tui = ["rich", "textual", "plotext"]
 
 [tool.setuptools.package-data]
 "BAC0.core.app" = ["device.json"]

@@ -29,6 +29,7 @@ User guide
    local_objects
    testing
    logging
+   dashboard
    migration
 
 

@@ -13,14 +13,18 @@ flags). Nothing sends a request on the network.
 When rich is not installed, the objects keep their plain ``repr``.
 """
 
+import logging
 import os
 import typing as t
+from contextlib import contextmanager
+from datetime import timedelta
 
 from .lookfordependency import rich_if_available
 
 RICH, rich = rich_if_available()
 if RICH:
     from rich.console import Console, Group
+    from rich.errors import LiveError
     from rich.panel import Panel
     from rich.table import Table
     from rich.text import Text
@@ -72,9 +76,172 @@ def install_rich_repl() -> bool:
     return True
 
 
+_console_override: t.List[t.Any] = []
+
+
 def get_console() -> "Console":
-    """The console shared by BAC0 logs and tables (stdout)."""
+    """
+    The console BAC0 prints tables on: stdout, shared with the logs. While the
+    dashboard runs, an object with a ``print(*renderables)`` method that sends
+    them to the dashboard (see ``redirect_console``).
+    """
+    if _console_override:
+        return _console_override[-1]
     return STDOUT_CONSOLE
+
+
+@contextmanager
+def redirect_console(target):
+    """Send what BAC0 prints with ``get_console()`` to ``target`` for a while."""
+    _console_override.append(target)
+    try:
+        yield target
+    finally:
+        _console_override.remove(target)
+
+
+def _shows_info(logger: logging.Logger) -> bool:
+    """True when INFO messages of this logger reach its stdout handler."""
+    if not logger.isEnabledFor(logging.INFO):
+        return False
+    return any(
+        handler.get_name() == "stdout" and handler.level <= logging.INFO
+        for handler in logger.handlers
+    )
+
+
+class _NoStatus:
+    def update(self, *args, **kwargs) -> None:
+        pass
+
+
+_active_status: t.List[t.Any] = []  # the spinner BAC0 is showing, if any
+_status_sinks: t.List[t.Any] = []  # the dashboard, while it runs
+
+
+class _SinkStatus:
+    """status() while the dashboard runs: messages go to its activity bar."""
+
+    def __init__(self, sink, message: str):
+        self.sink = sink
+        self.token = sink.begin(message)
+
+    def update(self, message: str, *args, **kwargs) -> None:
+        self.sink.update(self.token, message)
+
+
+@contextmanager
+def redirect_status(sink):
+    """
+    Send status() messages to ``sink`` for a while. The sink has begin(message)
+    -> token, update(token, message) and end(token).
+    """
+    _status_sinks.append(sink)
+    try:
+        yield sink
+    finally:
+        _status_sinks.remove(sink)
+
+
+@contextmanager
+def status(logger: logging.Logger, message: str):
+    """
+    Spinner with a message on the console while a long operation runs.
+    Shown only with rich, on a terminal, when the logger shows INFO messages,
+    and when no other BAC0 spinner is running. Otherwise it does nothing.
+    While the dashboard runs, the messages go to its activity bar instead.
+    Use ``.update("new message")`` on the yielded object.
+    """
+    if _status_sinks:
+        progress = _SinkStatus(_status_sinks[-1], message)
+        try:
+            yield progress
+        finally:
+            progress.sink.end(progress.token)
+        return
+    if (
+        not (RICH and STDOUT_CONSOLE.is_terminal and _shows_info(logger))
+        or _active_status
+    ):
+        yield _NoStatus()
+        return
+    spinner = STDOUT_CONSOLE.status(message, spinner="dots")
+    try:
+        spinner.start()
+        started = True
+    except LiveError:  # another live display, not started by BAC0
+        started = False
+    if not started:
+        yield _NoStatus()
+        return
+    _active_status.append(spinner)
+    try:
+        yield spinner
+    finally:
+        _active_status.remove(spinner)
+        spinner.stop()
+
+
+# ------------------------------------------------------------------------------
+# Startup
+
+
+def startup_text(info: t.Dict[str, t.Any]) -> str:
+    """One-line summary of a started BAC0 application (file and plain console)."""
+    parts = [
+        f"BAC0 {info['version']} (bacpypes3 {info['bacpypes3']})",
+        f"{info['name']} | device {info['device_id']}",
+        f"{info['address']} broadcast {info['broadcast']}",
+        f"mode {info['mode']}",
+    ]
+    if info.get("bbmd"):
+        parts.append(f"BBMD {info['bbmd']}")
+    if info.get("from_env"):
+        parts.append(f"from environment: {', '.join(info['from_env'])}")
+    return " | ".join(parts)
+
+
+def startup_panel(info: t.Dict[str, t.Any]) -> "Panel":
+    """Panel shown on a rich console when a BAC0 application starts."""
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(style="dim", justify="right")
+    grid.add_column()
+    grid.add_row(
+        "Device",
+        Text.assemble(
+            (str(info["name"]), "bold"), "  ", (f"device,{info['device_id']}", "cyan")
+        ),
+    )
+    grid.add_row("Address", Text(str(info["address"]), style="bold"))
+    grid.add_row("Broadcast", str(info["broadcast"]))
+    mode = Text(str(info["mode"]))
+    if info.get("bbmd"):
+        mode.append(f"  {info['bbmd']}", style="dim")
+    grid.add_row("Mode", mode)
+    if info.get("config_file"):
+        grid.add_row("Config", Text(str(info["config_file"]), style="dim"))
+    if info.get("from_env"):
+        grid.add_row("From env", ", ".join(info["from_env"]))
+    if "dashboard" in info:
+        dashboard = Text("await BAC0.dashboard(bacnet, globals())", style="bold cyan")
+        if not info["dashboard"]:
+            dashboard.append('  needs pip install "BAC0[tui]"', style="dim")
+        grid.add_row("Dashboard", dashboard)
+    hint = Text(
+        "BAC0.log_level('error' | 'info' | 'debug' | 'silence') to change verbosity",
+        style="dim italic",
+    )
+    return Panel(
+        Group(grid, hint),
+        title=Text.assemble(
+            ("BAC0 ", "bold"),
+            (str(info["version"]), "bold green"),
+            (f"  bacpypes3 {info['bacpypes3']}", "dim"),
+        ),
+        title_align="left",
+        border_style="green",
+        expand=False,
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -269,3 +436,140 @@ def devices_table(
             str(vendor),
         )
     return table
+
+
+# ------------------------------------------------------------------------------
+# Tasks
+
+
+def tasks_table(tasks: t.Iterable, title: t.Optional[str] = None) -> "Table":
+    """Table of BAC0 tasks (TaskManager.Task): name, period, runs, last duration."""
+    tasks = list(tasks)
+    table = Table(
+        title=f"Tasks ({len(tasks)})" if title is None else title or None,
+        title_style="bold",
+        title_justify="left",
+        header_style="bold cyan",
+        expand=True,
+    )
+    table.add_column("Name", overflow="ellipsis", no_wrap=True)
+    table.add_column("Every", justify="right", style="dim")
+    table.add_column("Runs", justify="right")
+    table.add_column("Last (s)", justify="right", style="dim")
+    for task in tasks:
+        delay = getattr(task, "delay", 0)
+        table.add_row(
+            str(getattr(task, "name", task)),
+            f"{delay:g} s" if delay else "once",
+            str(getattr(task, "count", "")),
+            f"{getattr(task, 'execution_time', 0):.2f}",
+        )
+    return table
+
+
+# ------------------------------------------------------------------------------
+# Histories
+
+
+def _history_number(value) -> t.Optional[float]:
+    """Numeric value of a history entry ("1: active" and "2: Heat" give 1 and 2)."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.split(":")[0].strip()
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if number != number else number  # NaN
+
+
+def history_xy(point) -> t.Tuple[t.List[t.Any], t.List[float]]:
+    """(timestamps, numeric values) of the point history, ready to plot."""
+    history = point.history
+    items = history.items() if hasattr(history, "items") else []
+    xs: t.List[t.Any] = []
+    ys: t.List[float] = []
+    for timestamp, value in items:
+        number = _history_number(value)
+        if number is not None:
+            xs.append(timestamp)
+            ys.append(number)
+    return xs, ys
+
+
+def _plot_label(point) -> str:
+    units = point.properties.units_state
+    label = str(point.properties.name)
+    if isinstance(units, str) or (
+        units is not None and not isinstance(units, (list, tuple))
+    ):
+        label = f"{label} ({units})"
+    return label
+
+
+def _local_naive(timestamp):
+    """Local time without timezone (plotext 6 shows aware datetimes in UTC)."""
+    if hasattr(timestamp, "to_pydatetime"):  # pandas Timestamp
+        timestamp = timestamp.to_pydatetime()
+    if getattr(timestamp, "tzinfo", None) is not None:
+        timestamp = timestamp.astimezone().replace(tzinfo=None)
+    return timestamp
+
+
+def history_plot(points: t.Sequence, width: int = 80, height: int = 20):
+    """
+    Plot of the history of one or more points (plotext 5 or 6). Binary and
+    multistate points are drawn with their state number. Returns rich Text
+    (needs plotext and a UTF-8 terminal); without plotext, a message.
+    """
+    try:
+        import plotext as plt
+    except ImportError:
+        return Text("Plots need plotext: pip install plotext", style="yellow")
+
+    width, height = max(width, 20), max(height, 5)
+    series = [(point, *history_xy(point)) for point in points]
+    series = [(_plot_label(p), xs, ys) for p, xs, ys in series if xs]
+    if not series:
+        return Text("No history yet", style="dim")
+    span = max(
+        (max(xs[-1] for _, xs, _ in series) - min(xs[0] for _, xs, _ in series)).total_seconds(),
+        1,
+    )
+    time_format = "%H:%M:%S" if span < 3600 else "%H:%M"
+    if hasattr(plt, "clear_figure"):
+        return _history_plot_v5(plt, series, width, height, time_format)
+    return _history_plot_v6(plt, series, width, height, time_format)
+
+
+def _history_plot_v5(plt, series, width, height, time_format):
+    """plotext 5.x: module-level functions, numeric x with time labels."""
+    plt.clear_figure()
+    plt.theme("clear")
+    plt.plotsize(width, height)
+    start = min(xs[0] for _, xs, _ in series)
+    end = max(xs[-1] for _, xs, _ in series)
+    span = max((end - start).total_seconds(), 1)
+    for label, xs, ys in series:
+        seconds = [(x - start).total_seconds() for x in xs]
+        plt.plot(seconds, ys, marker="braille", label=label)
+    ticks = [span * i / 4 for i in range(5)]
+    plt.xticks(
+        ticks,
+        [(start + timedelta(seconds=tick)).strftime(time_format) for tick in ticks],
+    )
+    return Text.from_ansi(plt.build())
+
+
+def _history_plot_v6(plt, series, width, height, time_format):
+    """plotext 6.x: figure object, signals registered with draw(), date axis."""
+    figure = plt.figure
+    figure.clear()
+    figure.theme("simple")
+    figure.plot_size(width, height)
+    figure.date().activate(form=time_format)
+    for label, xs, ys in series:
+        signal = figure.signal([_local_naive(x) for x in xs], ys, marker="braille")
+        figure.draw(signal.lines().label(label))
+    return Text.from_ansi(figure.build().string())

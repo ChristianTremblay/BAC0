@@ -27,6 +27,8 @@ pandas_             point histories as pandas Series, ``device.save()`` (SQLite
 rich                pretty console output and the ``await bacnet.devices`` table
 influxdb-client     sending point values to InfluxDB v2 (see :ref:`database`)
 influxdb3-python    sending point values to InfluxDB v3 (not part of ``extras``)
+textual, plotext    the terminal dashboard, ``BAC0.dashboard()`` (``BAC0[tui]``, not
+                    part of ``extras``, see :doc:`dashboard`)
 =================== ===============================================================
 
 .. note::

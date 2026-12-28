@@ -39,6 +39,10 @@ What a discovery does, in order:
 4. Otherwise, one Who-Is is sent as a local broadcast, or as a global broadcast if
    ``global_broadcast=True``.
 
+A discovery takes several seconds. With rich installed, on a terminal, a spinner shows the
+current step while it runs (only when INFO messages are shown, see :doc:`logging`). In the
+:doc:`dashboard`, the step shows in its activity bar.
+
 Network numbers learned this way are kept in ``bacnet.known_network_numbers``.
 
 Found devices are stored in ``bacnet.discoveredDevices``, a dict keyed by device identifier ::

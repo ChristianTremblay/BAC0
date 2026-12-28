@@ -215,14 +215,17 @@ class ObjectFactory(object):
             app = app.this_application.app
         if not (isinstance(app, Application)):
             raise TypeError("Provide BAC0Application object or BAC0 Base instance")
+        added = 0
         for k, v in self.objects.items():
             try:
                 app.add_object(v)
-                self.log(f"Adding {k} to application.", level="info")
+                added += 1
+                self.log(f"Adding {k} to application.", level="debug")
             except RuntimeError:
                 self._log.warning(
                     f"There is already an object named {k} in application."
                 )
+        self.log(f"Added {added} local objects to the application.", level="info")
 
     def __repr__(self):
         return f"{self.objects}"

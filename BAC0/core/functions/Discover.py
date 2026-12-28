@@ -7,6 +7,7 @@ from bacpypes3.primitivedata import ObjectIdentifier
 
 from BAC0.core.app.asyncApp import BAC0Application
 
+from ...core.utils.display import status
 from ...core.utils.notes import note_and_log
 
 
@@ -76,6 +77,15 @@ class Discover:
         :param global_broadcast (boolean) : If set to true, a global broadcast
             will be used for the whois. Use with care.
         """
+        # Spinner on a rich terminal while discovery runs (several seconds)
+        with status(self._log, "Discovery: looking for this network number") as progress:
+            await self._run_discovery(
+                networks, limits, global_broadcast, timeout, reset, progress
+            )
+
+    async def _run_discovery(
+        self, networks, limits, global_broadcast, timeout, reset, progress
+    ) -> None:
         if reset:
             self.discoveredDevices = {}
         found = []
@@ -91,6 +101,7 @@ class Discover:
         if _this_network:
             _networks.add(_this_network)
         # Try to find local routers...
+        progress.update("Discovery: looking for routers to other networks")
         _other_networks = await self.whois_router_to_network()
         if _other_networks == []:
             _other_networks = await self.whois_router_to_network(global_broadcast=True)
@@ -116,6 +127,7 @@ class Discover:
         if _networks and not global_broadcast:
             for each_network in _networks:
                 self.log(f"Discovering network {each_network}", level="info")
+                progress.update(f"Discovery: Who-Is on network {each_network}")
                 _res = await self.this_application.app.who_is(
                     low_limit=deviceInstanceRangeLowLimit,
                     high_limit=deviceInstanceRangeHighLimit,
@@ -142,6 +154,9 @@ class Discover:
             else:
                 self.log("Issuing a local broadcast whois request.", level="info")
             _address = None if global_broadcast is True else LocalBroadcast()
+            progress.update(
+                "Discovery: global Who-Is" if global_broadcast else "Discovery: local Who-Is"
+            )
             _res = await _app.who_is(
                 low_limit=deviceInstanceRangeLowLimit,
                 high_limit=deviceInstanceRangeHighLimit,
