@@ -53,14 +53,16 @@ class COVSubscription:
                 cov_fini_task_monitor = asyncio.create_task(self.cov_fini.wait())
                 while not self.cov_fini.is_set():
                     incoming: asyncio.Future = asyncio.ensure_future(scm.get_value())
-                    done, pending = await asyncio.wait(
+                    done, _ = await asyncio.wait(
                         [
                             incoming,
+                            cov_fini_task_monitor,
                         ],
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    for task in pending:
-                        task.cancel()
+                    if self.cov_fini.is_set():
+                        incoming.cancel()
+                        break
 
                     if incoming in done:
                         property_identifier, property_value = incoming.result()
