@@ -32,10 +32,6 @@ connected to the controller. Using the `out_of_service` property, it's simple to
 write a value to an input so the controller will behave as if an input is
 connected.
 
-## Quick Start
-
-python -m BAC0
-
 ## Quick links
 
 - Documentation: https://bac0.readthedocs.io/
