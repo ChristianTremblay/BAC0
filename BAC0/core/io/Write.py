@@ -48,7 +48,7 @@ from .IOExceptions import (
 # some debugging
 _debug = 0
 _LOG = ModuleLogger(globals())
-WRITE_REGEX = r"(?P<address>(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(?:/\d{1,2})?(?::\d+)?|\d+:\d+) (?P<objId>(@obj_)?[-\w:]*[: ]*\d*) (?P<propId>(@prop_)?\w*(-\w*)?)[ ]?(?P<value>-?[\w\d]*\.?\d*)?[ ]?(?P<indx>-|\d*)?[ ]?(?P<priority>(1[0-6]|[0-9]))?"
+WRITE_REGEX = r"(?P<address>(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(?:/\d{1,2})?(?::\d+)?|\d+:\d+) (?P<objId>(@obj_)?[-\w:]*[: ]*\d*) (?P<propId>(@prop_)?\w*(-\w*)?)[ ]?(?P<value>-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?=\s|$)|-?[\w]*(?:[.-][\w]+)*\.?)?[ ]?(?P<indx>-|\d*)?[ ]?(?P<priority>(1[0-6]|[1-9]))?"
 write_pattern = re.compile(WRITE_REGEX)
 
 
@@ -140,6 +140,12 @@ class WriteProperty:
         """
         global write_pattern
         match = write_pattern.search(args)
+        if match is not None and (
+            args[: match.start()].strip() or args[match.end() :].strip()
+        ):
+            # Refuse partial parses (e.g. priority 17 truncated to 1)
+            # instead of silently writing a different value/priority.
+            raise ValueError(f"Invalid request | {args}")
         try:
             address = match.group("address")
             objId = match.group("objId")
