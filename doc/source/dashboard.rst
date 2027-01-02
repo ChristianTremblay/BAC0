@@ -115,6 +115,29 @@ Type Python, with ``await`` ::
 Commands run in the background: a long command (ex. a discovery) doesn't stop the boxes
 from refreshing, and you can type the next command.
 
+Interactive help
+................
+There is no need to remember the commands: press F1, or type ``?`` then Enter, to open the
+help. It lists the usual commands by topic (find devices, read points, override, COV,
+histories, schedules...).
+
+- Type to search: ``write``, ``override``, ``history``... ``?write`` in the command line
+  opens the help with this search.
+- Up and Down choose a command. Its options show under the list.
+- Enter (or a click) puts the command in the command line, in place of what was there. It is
+  not executed: change the address, the point name or the value, then press Enter.
+- Escape closes the help and keeps the line you were typing.
+
+``dev`` in the commands is your device (``dev = await BAC0.device(...)``), and ``'ZN-T'`` one
+of its points.
+
+``help(bacnet.read)`` shows the arguments and the description of any function in the Results
+box.
+
+.. note::
+    In the VS Code terminal, F1 opens the command palette of VS Code. Use ``?`` or
+    ``help()``.
+
 Helpers:
 
 =====================  =========================================================
@@ -122,11 +145,71 @@ Helpers:
 ``plot(dev['ZN-T'])``  add one or more points to the History box
 ``unplot(point)``      remove points from the History box (all without argument)
 ``clear()``            clear the Results box (also Ctrl+L)
-``help()``             show the help in the Results box
+``help()``             open the interactive help (also F1 or ``?``)
 ``quit()``             leave the dashboard (also Ctrl+Q)
 =====================  =========================================================
 
 Up and Down recall the previous commands.
+
+Recurring tasks
+...............
+A recurring task runs one of your functions every N seconds, while the dashboard (and BAC0)
+does the rest. ``?task`` shows these steps in the help. One line at a time::
+
+    async def my_task(): await dev['ZN-SP'].write(await dev['OAT'].value + 2)
+    await my_task()                                # try it once
+    from BAC0.tasks.RecurringTask import RecurringTask
+    task = RecurringTask(my_task, delay=60, name='my_task')
+    task.start()                                   # first run now, see the Tasks box
+    task.stop()
+
+- Use ``async def``, with ``await`` for each read or write. A plain function (``def``) runs in
+  a thread, where it can't talk to devices. With a ``lambda``, the read or write is never done.
+- ``delay`` is the number of seconds between the end of a run and the next one. Less than 5
+  gives 5, unless you add ``minimum_delay`` (ex. ``delay=1, minimum_delay=1``).
+- An error in the function is written to the log, and the task goes on.
+- Give a different ``name`` to each task: starting a task stops the running recurring task
+  that has the same name, with a warning in the log. So after a change in your function, type
+  the ``task = ...`` and ``task.start()`` lines again to use the new one. Tasks without a name
+  are never replaced; ``replace=False`` lets tasks with the same name run together.
+- To give an argument to the function, use a tuple:
+  ``RecurringTask((my_task, dev), delay=60, name='my_task')``.
+
+A longer function is easier to write in a file, ex. ``mytasks.py``, in the current folder if
+you start with ``python -m BAC0`` (the ``bac0`` command doesn't look there), or next to your
+script. It receives the device as argument ::
+
+    async def my_task(dev):
+        outside = await dev['OAT'].value
+        setpoint = 20 if outside > 15 else 22
+        await dev['ZN-SP'].write(setpoint)
+
+Then in the command line ::
+
+    from mytasks import my_task
+    task = RecurringTask((my_task, dev), delay=300, name='my_task')
+    task.start()
+
+``RecurringTask`` works the same way in a script, without the dashboard. All the tasks stop
+when BAC0 disconnects.
+
+Tab completion
+..............
+Tab completes the word at the cursor:
+
+- variables and functions: ``bac`` then Tab
+- attributes and functions of an object: ``dev['ZN-T'].last`` then Tab
+- points and trendLogs of a device, and keys of a dict: ``dev['ZN`` then Tab
+
+Upper or lower case doesn't matter, and a part of the name is enough when no name starts
+with it: ``dev['fan`` finds ``Supply Fan``.
+
+When several names match, Tab types what they have in common and lists them above the command
+line. Tab again gives the next name, Shift+Tab the previous one. Keep typing to choose
+another one, or press Escape to close the list. On an empty line, Tab moves to the next box.
+
+Completion reads nothing on the network and doesn't run what you type. This is why it stops
+after a property or a function call (``dev.points[0].``): BAC0 doesn't know the result yet.
 
 .. note::
     The command line runs one line at a time (no ``for`` blocks over several lines). For

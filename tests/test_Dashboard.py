@@ -7,6 +7,8 @@ Terminal dashboard (BAC0/scripts/Dashboard.py), run headless with Textual's pilo
 Uses its own BAC0 application and a fake registered device, so it does not need
 the network_and_devices fixture.
 """
+import ast
+import inspect
 import logging
 import os
 import sys
@@ -21,9 +23,14 @@ import BAC0  # noqa: E402
 from BAC0.core.devices.Points import NumericPoint  # noqa: E402
 from BAC0.core.utils import display  # noqa: E402
 from BAC0.core.utils.notes import STDOUT_HANDLER_NAME  # noqa: E402
+from BAC0.scripts import DashboardHelp  # noqa: E402
+from BAC0.tasks.RecurringTask import RecurringTask  # noqa: E402
+from BAC0.scripts.DashboardComplete import complete  # noqa: E402
 from BAC0.scripts.Dashboard import (  # noqa: E402
+    CompletionList,
     DashboardApp,
     HeaderBar,
+    HelpScreen,
     PlotBox,
     capture_bac0_output,
 )
@@ -209,3 +216,338 @@ def test_dashboard_without_textual(monkeypatch):
     monkeypatch.setattr(Dashboard, "TEXTUAL", False)
     with pytest.raises(ImportError, match=r"BAC0\[tui\]"):
         asyncio.run(Dashboard.dashboard(None))
+
+
+def _help_target(node):
+    """Class (or module) that a name of the help commands stands for."""
+    from BAC0.core.devices.Device import RPMDeviceConnected
+    from BAC0.core.devices.Trends import _TrendLog
+    from BAC0.scripts.Lite import Lite
+
+    if isinstance(node, ast.Name):
+        return {"dev": RPMDeviceConnected, "bacnet": Lite, "BAC0": BAC0, "task": RecurringTask}.get(node.id, DashboardApp)
+    if isinstance(node, ast.Subscript):
+        is_trend = isinstance(node.slice, ast.Constant) and node.slice.value.startswith("TL-")
+        return _TrendLog if is_trend else NumericPoint
+    raise AssertionError(f"unexpected {ast.dump(node)}")
+
+
+@pytest.mark.parametrize("entry", DashboardHelp.ENTRIES, ids=lambda entry: entry.command)
+def test_help_commands_match_the_api(entry):
+    """Each command compiles; its function, arguments and use of await are right."""
+    tree = ast.parse(entry.command)
+    compile(entry.command, "<help>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    assert entry.summary
+    statement = tree.body[0]
+    if isinstance(statement, ast.AsyncFunctionDef):  # my_task: run in test_help_recurring_task
+        return
+    if isinstance(statement, ast.ImportFrom):
+        if statement.module != "mytasks":  # the user's file
+            exec(entry.command, {})
+        return
+    node = statement.value
+    awaited = isinstance(node, ast.Await)
+    if awaited:
+        node = node.value
+    call = node if isinstance(node, ast.Call) else None
+    if call:
+        node = call.func
+
+    if isinstance(node, ast.ListComp) or getattr(node, "id", None) == "my_task":
+        return  # test_help_recurring_task
+    if isinstance(node, ast.Name) and node.id == "RecurringTask":
+        inspect.signature(RecurringTask).bind(*call.args, **{k.arg: k.value for k in call.keywords})
+    elif isinstance(node, ast.Name):  # show(dev), plot(...)
+        app = DashboardApp(object(), {})
+        function = app.namespace[node.id]
+        inspect.signature(function).bind(*call.args, **{k.arg: k.value for k in call.keywords})
+        assert not awaited
+    elif isinstance(node, ast.Attribute):
+        owner = _help_target(node.value)
+        if node.attr == "discoveredDevices":  # set in Lite.__init__
+            return
+        member = inspect.getattr_static(owner, node.attr)
+        if call is None:
+            assert isinstance(member, property)
+            assert awaited == inspect.iscoroutinefunction(member.fget)
+        else:
+            args = list(call.args) if inspect.ismodule(owner) else [None, *call.args]
+            inspect.signature(member).bind(*args, **{k.arg: k.value for k in call.keywords})
+            assert awaited == inspect.iscoroutinefunction(member)
+    else:  # dev[...], dev['ZN-SP'] = 22
+        assert isinstance(node, (ast.Subscript, ast.Constant))
+
+
+def test_help_search():
+    assert DashboardHelp.search() == DashboardHelp.ENTRIES
+    assert any("_write(" in entry.command for entry in DashboardHelp.search("WRITE property"))
+    assert all("overrid" in str(entry).lower() for entry in DashboardHelp.search("overrid"))
+    assert DashboardHelp.search("write nothinglikethis") == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_help_screen():
+    async with BAC0.start(ip=_ip(), port=47822, localObjName="dashboard_help") as bacnet:
+        app = DashboardApp(bacnet, {}, refresh=0.1)
+        with capture_bac0_output(app):
+            async with app.run_test(size=(120, 40)) as pilot:
+                command = app.query_one("#command")
+
+                # F1 opens it, Escape closes it and keeps the line being typed
+                await pilot.press(*"abc", "f1")
+                await pilot.pause(0.3)  # the boxes refresh behind it
+                assert isinstance(app.screen, HelpScreen)
+                assert app.screen.entries == DashboardHelp.ENTRIES
+                await pilot.press("escape")
+                await pilot.pause()
+                assert not isinstance(app.screen, HelpScreen)
+                assert command.value == "abc"
+                await pilot.press("ctrl+u")
+
+                # ?text searches; Down and Enter put the command in the line, not run
+                await _type(pilot, "?discover")
+                expected = DashboardHelp.search("discover")
+                assert app.screen.entries == expected
+                assert expected[0].summary in str(app.screen.query_one("#help-details").render())
+                await pilot.press("down")
+                await pilot.pause()
+                assert expected[1].summary in str(app.screen.query_one("#help-details").render())
+                await pilot.press("enter")
+                await pilot.pause()
+                assert command.value == expected[1].command
+                assert command.has_focus
+                assert not any(expected[1].command in line for line in _lines(app, "#results"))
+                assert "?discover" not in command.history
+                await pilot.press("ctrl+u")
+
+                # help('text') too; the search filters while typing; no match is safe
+                await _type(pilot, "help('cov')")
+                assert app.screen.entries == DashboardHelp.search("cov")
+                await pilot.press(*"zzz")
+                await pilot.pause()
+                assert app.screen.entries == []
+                assert "No command found" in str(app.screen.query_one("#help-details").render())
+                await pilot.press("enter")
+                assert isinstance(app.screen, HelpScreen)
+                await pilot.press("escape")
+                await pilot.pause()
+
+                # A click chooses a command
+                await _type(pilot, "?reinitialize")
+                await pilot.click("#help-list", offset=(5, 1))
+                await pilot.pause()
+                assert command.value.startswith("bacnet.reinitialize(")
+                await pilot.press("ctrl+u")
+
+                # help(function) shows its signature and description in Results
+                await _type(pilot, "help(bacnet.read)")
+                assert any("await read(args" in line for line in _lines(app, "#results"))
+
+                # Ctrl+Q leaves the dashboard from the help too
+                await pilot.press("f1")
+                await pilot.pause()
+                await pilot.press("ctrl+q")
+                await pilot.pause()
+                assert app._exit
+
+
+def _device(*names):
+    """A real device object (never connected) with points."""
+    from BAC0.core.devices.Device import RPMDeviceConnected
+
+    dev = object.__new__(RPMDeviceConnected)
+    dev._list_of_trendlogs = {"trendLog_1": ("TL-ZN-T", _Props(properties=_Props(object_name="TL-ZN-T")))}
+    fake = FakeDevice(None)
+    dev.points = [
+        NumericPoint(device=fake, pointType="analogInput", pointAddress=i, pointName=name, units_state="percent")
+        for i, name in enumerate(names)
+    ]
+    return dev
+
+
+def test_complete():
+    class Trap:
+        """Completion must not run any of these."""
+
+        def __getattr__(self, name):
+            raise AssertionError("evaluated")
+
+        def __getitem__(self, name):
+            raise AssertionError("evaluated")
+
+        @property
+        def network(self):
+            raise AssertionError("evaluated")
+
+    from BAC0.scripts.Lite import Lite
+
+    names = {
+        "dev": _device("ZN-T", "ZN-SP", "Supply Fan", "O'Brien"),
+        "device2": 1,
+        "bacnet": object.__new__(Lite),
+        "BAC0": BAC0,
+        "trap": Trap(),
+        "config": {"alpha": {"beta": 1}},
+        "_hidden": 1,
+    }
+
+    def found(text):
+        return complete(text, names).names
+
+    # Variables, with await in front or in the arguments of a function
+    assert {"dev", "device2"} <= set(found("de"))
+    assert found("await bac") == ["BAC0", "bacnet"]
+    assert "dev" in found("plot(")
+    assert "_hidden" not in found("plot(") and found("_hid") == ["_hidden"]
+    assert found("awa") == ["await"]
+
+    # Attributes; private ones only with _, except the documented ones
+    assert "read_property" in found("await dev.read")
+    assert "_discover" in found("bacnet.") and "_startup" not in found("bacnet.")
+    assert "_write" in found("bacnet._wr")
+    assert found("BAC0.dev") == ["device"]
+    assert "lastValue" in found("dev['ZN-T'].last")
+    assert "device_id" not in found("dev['ZN-T'].properties.zzz")
+    assert "description" in found("dev['ZN-T'].properties.desc")
+
+    # Points and trendLogs of a device, any case, in the middle of a name too
+    assert found("dev['zn") == ["ZN-SP", "ZN-T"]
+    assert found("dev['fan") == ["Supply Fan"]
+    assert found("dev['TL") == ["TL-ZN-T"]
+    assert complete("plot(dev['ZN-T'], dev[\"ZN-S", names).closing == '"]'
+    assert complete("dev[['ZN-T', 'ZN-S", names) == (len("dev[['ZN-T', '"), ["ZN-SP"], "'")
+    assert found("dev['O") == [] and found('dev["O') == ["O'Brien"]
+    assert found("config['alpha']['b") == ["beta"]
+
+    # Nothing evaluated, nothing in other strings, no error on incomplete code
+    assert "network" in found("trap.net")
+    for text in ("trap.network.", "trap['a'].", "trap['", "dev.points[0].", "f(1).re", "1.",
+                 "bacnet.read('2:5 analogInput 1 pre", "x.y.z", "dev['nope'].", "dev['ZN-T'", "dev['ZN-T']", "f(1)"):
+        assert found(text) == [], text
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_tab_completion():
+    async with BAC0.start(ip=_ip(), port=47824, localObjName="dashboard_tab") as bacnet:
+        namespace = {"dev": _device("ZN-SP", "ZN-T", "ZN-T2", "Supply Fan")}
+        app = DashboardApp(bacnet, namespace, refresh=60)
+        with capture_bac0_output(app):
+            async with app.run_test(size=(120, 40)) as pilot:
+                line = app.query_one("#command")
+                names = app.query_one(CompletionList)
+
+                # One name: completed and closed
+                await pilot.press(*"dev['sup", "tab")
+                assert line.value == "dev['Supply Fan']"
+                assert not names.display
+                await pilot.press("ctrl+u")
+
+                # Several: common start and list, then each Tab gives the next
+                await pilot.press(*"dev['z", "tab")
+                await pilot.pause()
+                assert line.value == "dev['ZN-"
+                assert names.display and "ZN-T2" in str(names.render())
+                assert names.region.bottom <= line.region.y and names.region.height >= 3
+                await pilot.press("tab")
+                assert line.value == "dev['ZN-SP']"
+                await pilot.press("tab", "tab")
+                assert line.value == "dev['ZN-T2']"
+                await pilot.press("shift+tab")
+                assert line.value == "dev['ZN-T']"
+                await pilot.pause()
+                assert names.display
+
+                # Typing goes on from there and closes the list
+                await pilot.press(*".lastV", "tab")
+                await pilot.pause()
+                assert line.value == "dev['ZN-T'].lastValue"
+                assert not names.display
+                await pilot.press("ctrl+u")
+
+                # In the middle of a line, with the bracket already closed
+                await pilot.press(*"plot(dev['sup'])", "left", "left", "left", "tab")
+                assert line.value == "plot(dev['Supply Fan'])"
+                await pilot.press("end", "ctrl+u")
+
+                # Escape closes the list and keeps the line
+                await pilot.press(*"bacnet.", "tab")
+                await pilot.pause()
+                assert names.display
+                await pilot.press("escape")
+                assert not names.display and line.value == "bacnet."
+
+                # Nothing to complete: the focus stays; empty line: next box
+                await pilot.press("ctrl+u", *"zzz", "tab")
+                assert line.has_focus and line.value == "zzz"
+                await pilot.press("ctrl+u", "tab")
+                assert not line.has_focus
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_help_recurring_task():
+    """The commands of the Recurring tasks topic work, typed in the order of the help."""
+
+    class FakePoint:
+        def __init__(self):
+            self.written = []
+
+        @property
+        async def value(self):
+            return 10
+
+        async def write(self, value):
+            self.written.append(value)
+
+    commands = [e.command for e in DashboardHelp.ENTRIES if e.topic.startswith("Recurring tasks")]
+    function, once, imports, create, start, stop, stop_by_name, create_with_argument = commands[:8]
+    log_message = next(c for c in commands if "bacnet.log(" in c)
+    async with BAC0.start(ip=_ip(), port=47825, localObjName="dashboard_task") as bacnet:
+        dev = {"ZN-SP": FakePoint(), "OAT": FakePoint()}
+        written = dev["ZN-SP"].written
+        app = DashboardApp(bacnet, {"dev": dev}, refresh=60)
+
+        def running():
+            return [task.name for task in bacnet.tasks].count("my_task")
+
+        with capture_bac0_output(app):
+            async with app.run_test(size=(120, 40)) as pilot:
+                # The full example of the first entry is visible in the details
+                await _type(pilot, "?task")
+                assert app.screen.entries[0].command == function
+                details = app.screen.query_one("#help-details")
+                assert details.region.height >= 11
+                await pilot.press("escape")
+
+                async def run(command):
+                    await app.run_command(command)
+                    await pilot.pause(0.1)
+
+                await run(function)
+                await run(once)
+                assert written == [12]
+                await run(imports)
+                await run(create)
+                await run(start)
+                assert written == [12, 12] and running() == 1
+                await run(stop)
+                assert running() == 0
+
+                # Typed twice: the new task replaces the first. Stopped by name
+                for command in (create, start, create, start):
+                    await run(command)
+                assert running() == 1
+                await run(stop_by_name)
+                assert running() == 0
+                assert len(bacnet.tasks) > 0  # the tasks of BAC0 still run
+
+                written.clear()
+                await run("async def my_task(device): await device['ZN-SP'].write(22)")
+                await run(create_with_argument)
+                await run(start)
+                assert written == [22]
+                await run(stop)
+
+                await run(log_message)
+                await run(once)
+                assert any("OAT is 10" in line for line in _lines(app, "#log"))
+                assert not any("Error" in line for line in _lines(app, "#results"))

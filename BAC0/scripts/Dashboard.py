@@ -33,16 +33,20 @@ from ..core.utils.lookfordependency import check_dependencies
 from ..core.utils.notes import LogList, STDERR_HANDLER_NAME, STDOUT_HANDLER_NAME
 from ..infos import __version__
 from ..tasks.TaskManager import Task
+from . import DashboardComplete, DashboardHelp
 
 TEXTUAL = check_dependencies(["textual"])
 INSTALL_HINT = "The dashboard needs textual and plotext: pip install BAC0[tui]"
 
 HELP = """\
 Python commands run here, with await (ex. dev = await BAC0.device('2:5', 5005, bacnet)).
+  F1, ? or help()    find a command and put it in the command line (?write: search "write")
   show(dev)          show the points of a device (or select it in Devices)
   plot(dev['ZN-T'])  add points to the history plot      unplot() remove them
-  clear()            clear this box       help()  this text       quit()  leave
-Up / Down: command history.  Ctrl+Q: leave the dashboard.\
+  ?task              how to run a function every N seconds
+  clear()            clear this box       quit()  leave
+Tab: complete a name (dev['ZN, bacnet.re).  Up / Down: command history.
+Ctrl+Q: leave the dashboard.\
 """
 
 _LEVEL_STYLES = {
@@ -125,10 +129,13 @@ def capture_bac0_output(app):
 
 
 if TEXTUAL:
+    from textual.actions import SkipAction
     from textual.app import App, ComposeResult
     from textual.binding import Binding
-    from textual.containers import Grid, Horizontal, VerticalScroll
-    from textual.widgets import DataTable, Footer, Input, ProgressBar, RichLog, Static
+    from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+    from textual.screen import ModalScreen
+    from textual.widgets import DataTable, Footer, Input, OptionList, ProgressBar, RichLog, Static
+    from textual.widgets.option_list import Option
 
     class HeaderBar(Horizontal):
         """
@@ -178,17 +185,82 @@ if TEXTUAL:
             self.query_one("#clock", Static).update(datetime.now().strftime("%H:%M:%S"))
 
     class CommandInput(Input):
-        """Input with a command history (Up / Down)."""
+        """Input with a command history (Up / Down) and Tab completion."""
 
         BINDINGS = [
             Binding("up", "history(-1)", "Previous", show=False),
             Binding("down", "history(1)", "Next", show=False),
+            Binding("tab", "complete(1)", "Complete", show=False),
+            Binding("shift+tab", "complete(-1)", "Complete", show=False),
+            Binding("escape", "close_completions", "Close", show=False),
         ]
 
-        def __init__(self, **kwargs):
+        def __init__(self, namespace: t.Dict[str, t.Any], **kwargs):
             super().__init__(**kwargs)
+            self.namespace = namespace
             self.history: t.List[str] = []
             self.position = 0
+            self.completion: t.Optional[DashboardComplete.Completion] = None
+            self.choice = -1  # in completion.names; -1: only their common start is typed
+            self._completed: t.Tuple[str, int] = ("", 0)  # line and cursor left by Tab
+
+        def action_complete(self, step: int) -> None:
+            """
+            Complete the word at the cursor. With several names: type what they
+            have in common and list them, then each Tab gives the next one.
+            """
+            if not self.value.strip():
+                raise SkipAction()  # Tab moves to the next box
+            if self.completion and self._completed == (self.value, self.cursor_position):
+                self.choice += step
+                if self.choice < 0 and step < 0:
+                    self.choice = len(self.completion.names) - 1
+                self.choice %= len(self.completion.names)
+                self._put(self.completion.names[self.choice], self.completion.closing)
+                return
+            typed = self.value[: self.cursor_position]
+            found = DashboardComplete.complete(typed, self.namespace)
+            self.completion = None
+            self.choice = -1
+            if len(found.names) == 1:
+                self.completion = found
+                self._put(found.names[0], found.closing)
+                self.completion = None
+            elif found.names:
+                self.completion = found
+                word = typed[found.start :]
+                common = DashboardComplete.common_prefix(found.names)
+                self._put(common if word.lower() in common.lower() else word)
+            self.show_completions()
+
+        def _put(self, name: str, closing: str = "") -> None:
+            """Replace the word being completed."""
+            before = self.value[: self.completion.start]
+            after = self.value[self.cursor_position :]
+            if closing and after.startswith(closing[0]):  # already closed
+                closing = ""
+            self.value = before + name + closing + after
+            self.cursor_position = len(before + name + closing)
+            self._completed = (self.value, self.cursor_position)
+            self.show_completions()
+
+        def show_completions(self) -> None:
+            self.app.query_one(CompletionList).show(self.completion, self.choice)
+
+        def on_input_changed(self) -> None:
+            # Any other edit ends the completion (messages are queued: compare
+            # with the line as it is now)
+            if self.completion and self._completed[0] != self.value:
+                self.close_completions()
+
+        def action_close_completions(self) -> None:
+            if not self.completion:
+                raise SkipAction()
+            self.close_completions()
+
+        def close_completions(self) -> None:
+            self.completion = None
+            self.show_completions()
 
         def remember(self, command: str) -> None:
             if command and (not self.history or self.history[-1] != command):
@@ -203,6 +275,126 @@ if TEXTUAL:
                 self.history[self.position] if self.position < len(self.history) else ""
             )
             self.cursor_position = len(self.value)
+
+    class CompletionList(Static):
+        """Names found by Tab, over the boxes and just above the command line."""
+
+        MAX_NAMES = 60
+
+        def show(self, completion: t.Optional[DashboardComplete.Completion], choice: int) -> None:
+            self.display = completion is not None
+            if completion is None:
+                return
+            names = completion.names
+            first = max(0, choice - self.MAX_NAMES + 1)
+            text = display.Text()
+            for index, name in enumerate(names[first : first + self.MAX_NAMES], first):
+                text.append(name.replace(" ", "\u00a0"), style="reverse" if index == choice else "")
+                text.append("  ")
+            more = len(names) - first - self.MAX_NAMES
+            if more > 0:
+                text.append(f"(+{more})", style="dim")
+            self.update(text)
+
+    class HelpScreen(ModalScreen[t.Optional[str]]):
+        """
+        Interactive help: type to search the commands, Enter returns the
+        highlighted one (None with Escape). Nothing is executed here.
+        """
+
+        DEFAULT_CSS = """
+        HelpScreen { align: center middle; }
+        HelpScreen #help-box {
+            width: 90%;
+            max-width: 130;
+            height: 90%;
+            border: round $accent;
+            border-title-style: bold;
+            background: $surface;
+        }
+        HelpScreen #help-list { height: 1fr; border: none; }
+        HelpScreen #help-details { height: auto; min-height: 7; max-height: 60%; padding: 0 1; border-top: solid $primary; }
+        """
+        BINDINGS = [
+            Binding("escape,f1", "dismiss", "Close"),
+            Binding("up", "move('cursor_up')", "Previous", show=False),
+            Binding("down", "move('cursor_down')", "Next", show=False),
+            Binding("pageup", "move('page_up')", "Page up", show=False),
+            Binding("pagedown", "move('page_down')", "Page down", show=False),
+            # The keys of the app don't work in a modal screen
+            Binding("ctrl+q", "app.quit", "Quit"),
+        ]
+
+        def __init__(self, text: str = ""):
+            super().__init__()
+            self.text = text
+            self.entries: t.List[DashboardHelp.HelpEntry] = []
+
+        def compose(self) -> ComposeResult:
+            with Vertical(id="help-box") as box:
+                box.border_title = "Help"
+                box.border_subtitle = "Enter: put in the command line   Up / Down: choose   Esc: close"
+                yield Input(self.text, placeholder="Search (ex. write, override, discover)", id="help-search")
+                yield OptionList(id="help-list")
+                yield Static(id="help-details")
+
+        def on_mount(self) -> None:
+            self.query_one("#help-search", Input).focus()
+            self.show_entries(self.text)
+
+        def show_entries(self, text: str) -> None:
+            self.entries = DashboardHelp.search(text)
+            width = max((len(e.command) for e in self.entries if len(e.command) <= 50), default=0)
+            options: t.List[Option] = []
+            topic = None
+            for index, entry in enumerate(self.entries):
+                if entry.topic != topic:
+                    topic = entry.topic
+                    options.append(Option(display.Text(topic, style="bold"), disabled=True))
+                line = display.Text(no_wrap=True, overflow="ellipsis")
+                line.append(f"  {entry.command:<{width}}  ", style="cyan")
+                line.append(entry.summary)
+                options.append(Option(line, id=str(index)))
+            choices = self.query_one("#help-list", OptionList)
+            choices.clear_options()
+            choices.add_options(options)
+            if self.entries:
+                choices.highlighted = 1  # 0 is the topic
+            else:
+                self.query_one("#help-details", Static).update(
+                    display.Text("No command found. Try fewer words.", style="yellow")
+                )
+
+        def action_move(self, action: str) -> None:
+            """Move in the list while the search keeps the focus."""
+            getattr(self.query_one("#help-list", OptionList), f"action_{action}")()
+
+        def on_input_changed(self, event: Input.Changed) -> None:
+            event.stop()
+            self.show_entries(event.value)
+
+        def on_input_submitted(self, event: Input.Submitted) -> None:
+            event.stop()  # not a command for the dashboard
+            option = self.query_one("#help-list", OptionList).highlighted_option
+            if option is not None and option.id is not None:
+                self.dismiss(self.entries[int(option.id)].command)
+
+        def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+            event.stop()
+            self.dismiss(self.entries[int(event.option.id)].command)
+
+        def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+            event.stop()
+            # Messages are queued: the list may have changed since this one
+            option = self.query_one("#help-list", OptionList).highlighted_option
+            if option is None or option.id is None:
+                return
+            entry = self.entries[int(option.id)]
+            text = display.Text(entry.command, style="bold cyan")
+            text.append(f"\n{entry.summary}", style="not bold default")
+            if entry.details:
+                text.append(f"\n{entry.details}", style="not bold dim default")
+            self.query_one("#help-details", Static).update(text)
 
     class PlotBox(Static):
         """History plot of the points given to plot(); redrawn at its size."""
@@ -240,8 +432,21 @@ if TEXTUAL:
             border: round $accent;
         }
         #command { dock: bottom; }
+        Screen { layers: default completions; }
+        CompletionList {
+            layer: completions;
+            dock: bottom;
+            margin: 0 0 3 0;
+            height: auto;
+            max-height: 10;
+            padding: 0 1;
+            border: round $accent;
+            background: $surface;
+            display: none;
+        }
         """
         BINDINGS = [
+            Binding("f1", "help", "Help"),
             Binding("ctrl+q", "quit", "Quit"),
             Binding("ctrl+l", "clear_results", "Clear results"),
         ]
@@ -289,8 +494,9 @@ if TEXTUAL:
                 yield PlotBox(id="plot", classes="box")
                 yield RichLog(id="log", classes="box", max_lines=1000, wrap=True, min_width=20)
                 yield RichLog(id="results", classes="box", max_lines=2000, wrap=True, min_width=20)
-            yield CommandInput(id="command", placeholder=">>> Python command (await allowed), help() for help")
+            yield CommandInput(self.namespace, id="command", placeholder=">>> Python command (await allowed), F1 or ? for help")
             yield Footer()
+            yield CompletionList(markup=False)
 
         def on_mount(self) -> None:
             devices = self.query_one("#devices", DataTable)
@@ -307,7 +513,7 @@ if TEXTUAL:
             if self.log_handler is not None:
                 while self.log_handler.buffer:
                     self.write_log(self.log_handler.buffer.popleft())
-            self.help()
+            self.write_result(display.Text(HELP, style="dim"))
             self.refresh_boxes()
             self.set_interval(self.refresh_delay, self.refresh_boxes)
             self.query_one("#command", CommandInput).focus()
@@ -351,13 +557,45 @@ if TEXTUAL:
         def write_result(self, renderable) -> None:
             self.query_one("#results", RichLog).write(renderable)
 
-        def help(self) -> None:
-            self.write_result(display.Text(HELP, style="dim"))
+        def action_help(self, text: str = "") -> None:
+            """Open the interactive help; the command chosen goes to the command line."""
+            if isinstance(self.screen, HelpScreen):
+                return
+            self.push_screen(HelpScreen(text), self._insert_command)
+
+        def _insert_command(self, command: t.Optional[str]) -> None:
+            line = self.query_one("#command", CommandInput)
+            line.focus()
+            if command is not None:
+                line.value = command
+                line.cursor_position = len(command)
 
         def action_clear_results(self) -> None:
             self.query_one("#results", RichLog).clear()
 
         # --- helpers available in the command line -----------------------------
+
+        def help(self, subject: t.Any = "") -> None:
+            """
+            Open the interactive help, with a text to search: help('write').
+            With a function or an object, show its help in Results: help(bacnet.read)
+            """
+            if isinstance(subject, str):
+                self.action_help(subject)
+                return
+            if not (inspect.isroutine(subject) or inspect.isclass(subject) or inspect.ismodule(subject)):
+                subject = type(subject)
+            title = getattr(subject, "__name__", str(subject))
+            if not inspect.ismodule(subject):
+                try:
+                    title += str(inspect.signature(subject))
+                except (TypeError, ValueError):  # some builtins have no signature
+                    pass
+            if inspect.iscoroutinefunction(subject):
+                title = f"await {title}"
+            text = display.Text(title, style="bold cyan")
+            text.append(f"\n{inspect.getdoc(subject) or 'No description'}", style="not bold default")
+            self.write_result(text)
 
         def show(self, device) -> None:
             """Show the points of a device in the Points box."""
@@ -449,6 +687,9 @@ if TEXTUAL:
             command = event.value.strip()
             event.input.value = ""
             if not command:
+                return
+            if command.startswith("?"):  # ?write: search the help
+                self.action_help(command[1:].strip())
                 return
             event.input.remember(command)
             self.write_result(display.Text(f">>> {command}", style="bold cyan"))
