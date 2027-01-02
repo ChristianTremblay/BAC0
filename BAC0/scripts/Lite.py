@@ -152,12 +152,13 @@ class Lite(
             self.ping_registered_devices,
             delay=ping_delay,
             name="Ping Registered Devices Task",
+            replace=False,  # each BAC0 instance has its own
         )
         if ping:
             self._ping_task.start()
 
         self._cleanup_task = RecurringTask(
-            Task.clean_tasklist, delay=60, name="Cleanup Tasks List"
+            Task.clean_tasklist, delay=60, name="Cleanup Tasks List", replace=False
         )
         self._cleanup_task.start()
 
@@ -271,6 +272,7 @@ class Lite(
             self.save_registered_devices_to_db,
             delay=delay,
             name="Write to InfluxDB Task",
+            replace=False,
         )
         self._write_to_db.start()
 

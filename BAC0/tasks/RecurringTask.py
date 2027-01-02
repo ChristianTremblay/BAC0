@@ -17,22 +17,33 @@ from ..core.utils.notes import note_and_log
 from .TaskManager import Task
 
 
+DEFAULT_NAME = "recurring"
+
+
 @note_and_log
 class RecurringTask(Task):
     """
     Start a recurring task (a function passed)
+
+    Starting a task stops the running recurring task that has the same name, so
+    the same function doesn't run twice. Tasks without a name are never replaced.
     """
 
     def __init__(
         self,
         fnc: Union[Tuple[Callable, Any], Callable, Coroutine],
         delay: Union[int, float] = 60,
-        name: str = "recurring",
+        name: str = DEFAULT_NAME,
         minimum_delay: Union[int, float] = 5,
+        replace: bool = True,
     ) -> None:
         """
         :param fnc: a function or a tuple (function, args)
         :param delay: (int) Delay between reads executions
+        :param name: name of the task, shown in the list of tasks
+        :param minimum_delay: a shorter delay is raised to this value
+        :param replace: False to let several tasks with this name run together
+            (ex. the tasks of each BAC0 instance)
 
         :returns: Nothing
         """
@@ -46,7 +57,23 @@ class RecurringTask(Task):
             raise ValueError(
                 "You must pass a function or a tuple (function,args) to this..."
             )
+        self.replace = replace and name != DEFAULT_NAME
         Task.__init__(self, name=name, delay=delay, minimum_delay=minimum_delay)
+
+    def start(self) -> None:
+        if self.replace:
+            for each in list(Task.tasks):
+                if (
+                    isinstance(each, RecurringTask)
+                    and each.replace
+                    and each.name == self.name
+                ):
+                    self.log(
+                        f"Recurring task {self.name} is already running, replacing it",
+                        level="warning",
+                    )
+                    each.stop()
+        super().start()
 
     async def task(self) -> None:
         # Prefer awaiting async callables; offload sync callables with to_thread.
