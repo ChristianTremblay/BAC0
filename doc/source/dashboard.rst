@@ -104,10 +104,13 @@ Box         Content
 ==========  =================================================================================
 Devices     Discovered devices (``bacnet.discoveredDevices``) and registered devices
             (``BAC0.device(...)``) with their state, sorted by device instance. Click a
-            registered device (or Enter) to show its points.
+            registered device (or Enter) to show its points. Right-click a discovered
+            device (or press ``c``) to connect to it: see :ref:`dashboard-connect`.
 Points      Points of the selected device with their last value, units / state, flags and
             description (the table of :ref:`display-points`). Click a point (or Enter) to
-            show its history and its properties: see :ref:`dashboard-point`.
+            show its history and its properties: see :ref:`dashboard-point`. Right-click it
+            (or press ``w``) to write to it: see :ref:`dashboard-write`. The trendLogs of
+            the device are at the end of the list: see :ref:`dashboard-trendlog`.
 Tasks       BAC0 tasks: polling, ping, cleanup... with their period, number of runs and
             last duration.
 History     Plot of the history of the point selected in the Points box, or of the points
@@ -122,6 +125,24 @@ Results     Results of the commands, the properties of the selected point, and w
 The boxes only show what BAC0 already knows (last values, histories): refreshing them
 sends nothing on the network. Values change when BAC0 polls or receives COV
 notifications.
+
+.. _dashboard-connect:
+
+Connect to a discovered device
+..............................
+Right-click a device that is only ``discovered`` in the Devices box, or move to it with the
+arrows and press ``c``. A window asks for the name of the variable, ``dev_`` and the device
+instance by default (ex. ``dev_5005``), and shows the command it will run ::
+
+    dev_5005 = await BAC0.device('2:5', 5005, bacnet)
+
+Once connected, the Points box shows the points of the device, and ``dev_5005`` is available in
+the command line. The device is polled every 10 seconds, the default of ``BAC0.device()``. For
+another delay, use ``dev_5005.poll(delay=30)``, or type the command yourself with its options
+(the Up arrow brings it back).
+
+The name must not be used by another variable. If the device doesn't answer, Results says so
+and you can try again.
 
 .. _dashboard-point:
 
@@ -139,6 +160,46 @@ polling, there is not much to plot.
 
 When the properties can't be read (offline device, no answer, device that doesn't support
 ReadPropertyMultiple), Results tells why and shows the last ones read, if any.
+
+.. _dashboard-trendlog:
+
+Select a trendLog
+.................
+The trendLogs of the device are listed after its points, with their number of records. Click one
+(or press Enter) to read its records and plot them in the History box. The Results box shows the
+logged object, the interval and the dates of the first and last records.
+
+The records are read 10 at a time: a large log takes a while, and the activity bar shows the
+progress. Click the trendLog again to read only the records added since.
+
+``plot(dev['TL-ZN-T'])`` does the same and keeps what is already plotted, ex. to compare a
+trendLog with a point. The times of a trendLog are those of the device clock.
+
+.. _dashboard-write:
+
+Write to a point
+................
+Right-click a point in the Points box, or move to it with the arrows and press ``w`` (some
+terminals keep the right-click for themselves). A window opens: type the value, or choose the
+state of a binary or multistate point, then **Write**. **Auto** releases the point, and Escape
+cancels.
+
+What is sent depends on the kind of point, like ``dev['point'] = value``:
+
+===========================  ====================================  ================================
+Point                        Write                                 Auto
+===========================  ====================================  ================================
+Output (AO, BO, MO)          override at priority 8                ``null`` at priority 8
+Value (AV, BV, MV...)        write at priority 16                  ``null`` at priority 16
+Input (AI, BI, MI)           simulate: **outOfService** True,      **outOfService** False
+                             then write the value
+===========================  ====================================  ================================
+
+The Results box then shows the value read after the write, or why the device refused it. When
+the value is accepted but doesn't change, a higher priority is probably in control: click the
+point to see its priority array.
+
+A text can't contain spaces, and dates can't be written.
 
 Command line
 ------------

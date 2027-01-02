@@ -9,11 +9,14 @@
 # --- 3rd party modules ---
 
 from collections import namedtuple
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
+from bacpypes3.apdu import ErrorRejectAbortNack
 from bacpypes3.primitivedata import Date, Time
 
 # --- this application's modules ---
+from ..io.IOExceptions import NoResponseFromController
+from ..utils import display
 from ..utils.notes import note_and_log
 from ..utils.lookfordependency import pandas_if_available
 
@@ -124,31 +127,59 @@ class _TrendLog(TrendLogProperties):
         return self.properties.total_record_count
 
     async def read_log_buffer(self) -> None:
+        """
+        Read the records added to the log since the last time (all of them the
+        first time), 10 per request.
+        """
         RECORDS = 10
-        log_buffer = set()
-        _actual_index = await self._total_record_count()
-        start = max(_actual_index - self.properties.record_count + 1, self._last_index)
-        _count = max(_actual_index - start, 0)
-        steps = int(_count / RECORDS) + int(1 if (_count % RECORDS) > 0 else 0)
+        address = self.properties.device.properties.address
+        network = self.properties.device.properties.network
+        name = self.properties.object_name or f"trendLog {self.properties.oid}"
 
-        self.log(f"Reading log : {start} {_count} {steps}", level="debug")
+        total = await self._total_record_count()
+        self.properties.record_count = await network.read(
+            f"{address} trendLog:{self.properties.oid} recordCount"
+        )
+        if total + 1 < self._last_index:  # the count restarted in the device
+            self._last_index = 0
+        # Sequence number of the next record to read; the last one is total
+        start = _from = max(total - self.properties.record_count + 1, self._last_index, 1)
+        self.log(f"Reading log : {start} to {total}", level="debug")
 
-        _from = start
-        for each in range(steps):
-            range_params = ("s", _from, Date("1979-01-01"), Time("00:00"), RECORDS)
-            _chunk = await self.properties.device.properties.network.readRange(
-                    "{} trendLog:{} logBuffer".format(
-                            self.properties.device.properties.address, str(self.properties.oid)
-                            ),
-                    range_params=range_params,
+        log_buffer: List[Any] = []
+        try:
+            with display.status(self._log, f"Reading {name}") as progress:
+                while _from <= total:
+                    progress.update(
+                        f"Reading {name}: {_from - start}/{total - start + 1} records"
                     )
-            _from += len(_chunk)
-            for chunk in _chunk:
-                log_buffer.add(chunk)
-        self._last_index = _from
-        self.create_dataframe(log_buffer)
+                    try:
+                        _chunk = await network.readRange(
+                            f"{address} trendLog:{self.properties.oid} logBuffer",
+                            range_params=(
+                                "s",
+                                _from,
+                                Date("1979-01-01"),
+                                Time("00:00"),
+                                RECORDS,
+                            ),
+                        )
+                    except ErrorRejectAbortNack as error:
+                        _chunk = error
+                    if _chunk is None or isinstance(_chunk, ErrorRejectAbortNack):
+                        raise NoResponseFromController(
+                            f"Problem reading the records of {name}: {_chunk}"
+                        )
+                    if not len(_chunk):
+                        break
+                    _from += len(_chunk)
+                    log_buffer.extend(_chunk)
+        finally:  # after an error, the next read goes on from there
+            self._last_index = _from
+            self.create_dataframe(log_buffer)
 
-    def create_dataframe(self, log_buffer: set) -> None:
+    def create_dataframe(self, log_buffer: Iterable) -> None:
+        known = {each.index for each in self.properties._history_components}
         for each in log_buffer:
             year, month, day, dow = each.timestamp.date
             year = year + 1900
@@ -163,7 +194,11 @@ class _TrendLog(TrendLogProperties):
             _status = each.statusFlags
             self._log.debug(f"{_index}, {_logDatum}, {_status}, {_choice}")
             his_component = HistoryComponent(_index, _logDatum, _status, _choice)
-            if his_component not in self.properties._history_components:
+            if (
+                _index not in known
+                or his_component not in self.properties._history_components
+            ):
+                known.add(_index)
                 self.properties._history_components.append(his_component)
 
         if _PANDAS:
@@ -194,6 +229,57 @@ class _TrendLog(TrendLogProperties):
                     "Pandas not installed. Treating histories as simple list."
                     )
 
+    async def _logged_point(self) -> Optional[Any]:
+        """The point of this device recorded by the trendLog, None if unknown."""
+        device = self.properties.device
+        try:
+            if not self.properties.log_device_object_property:
+                self.properties.log_device_object_property = (
+                    await device.properties.network.read(
+                        f"{device.properties.address} trendLog:{self.properties.oid} logDeviceObjectProperty"
+                    )
+                )
+            reference = self.properties.log_device_object_property
+            other = getattr(reference, "deviceIdentifier", None)
+            if other is not None and int(other[1]) != int(device.properties.device_id):
+                return None  # a point of another device
+            _type, _instance = reference.objectIdentifier
+            _type = str(_type).replace("-", "").lower()
+            for point in device.points:
+                if (
+                    str(point.properties.type).replace("-", "").lower() == _type
+                    and int(point.properties.address) == int(_instance)
+                ):
+                    return point
+        except Exception as error:
+            self.log(f"Logged point unknown: {error}", level="debug")
+        return None
+
+    def _plot_items(self) -> List[Tuple[Any, Any]]:
+        """
+        (timestamp, value) of the records already read, by time (no network
+        request). Without the events of the log: status, clock change, failure.
+        """
+        return sorted(
+            (
+                (each.index, each.logdatum)
+                for each in self.properties._history_components
+                if each.choice
+                not in ("logStatus", "timeChange", "failure", "nullValue")
+            ),
+            key=lambda item: item[0],
+        )
+
+    def _rich_value(self):
+        """Last record read, and the number of records in the device."""
+        items = self._plot_items()
+        records = f"{self.properties.record_count} records"
+        if not items:
+            return display.Text(display.NO_VALUE, style="dim"), records
+        value = items[-1][1]
+        text = f"{value:.2f}" if isinstance(value, float) else str(value)
+        return display.Text(text, style="bold cyan"), records
+
     @property
     async def history(self) -> Union[Dict, Any]:
         await self.read_log_buffer()
@@ -202,27 +288,13 @@ class _TrendLog(TrendLogProperties):
             return dict(
                     zip(
                             [each.index for each in self.properties._history_components],
-                            [each.logDatum for each in self.properties._history_components],
+                            [each.logdatum for each in self.properties._history_components],
                             )
                     )
 
-        try:
-            if not self.properties.log_device_object_property:
-                self.properties.log_device_object_property = (
-                    await self.properties.device.properties.network.read(
-                            "{addr} trendLog:{oid} logDeviceObjectProperty".format(
-                                    addr=self.properties.device.properties.address,
-                                    oid=str(self.properties.oid),
-                                    )
-                            )
-                )
-            (
-                objectType,
-                objectAddress,
-                ) = self.properties.log_device_object_property.objectIdentifier
-            logged_point = self.properties.device.find_point(objectType, objectAddress)
-        except (Exception, ValueError):
-            logged_point = None
+        logged_point = await self._logged_point()
+        if logged_point:
+            self.properties.units_state = logged_point.properties.units_state
 
         serie = self.properties._df[self.properties.object_name].copy()
         serie.units = logged_point.properties.units_state if logged_point else "n/a"
@@ -239,7 +311,7 @@ class _TrendLog(TrendLogProperties):
                 serie.states = "multistates"
             else:
                 serie.states = "analog"
-            serie.datatype = objectType
+            serie.datatype = logged_point.properties.type
         serie.description = self.properties.description
 
         return serie.sort_index()

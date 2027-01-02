@@ -33,8 +33,9 @@ _TOPICS: t.Dict[str, t.List[t.Tuple[str, ...]]] = {
     "Dashboard": [
         ("show(dev)", "Show the points of a device in the Points box",
          "You can also click a registered device in the Devices box. Then click a point (or Enter)\n"
-         "to see its history in the History box and its BACnet properties in Results.",
-         "properties history click"),
+         "to see its history in the History box and its BACnet properties in Results.\n"
+         "Right-click a point (or w) to write a value, or to put it back to auto.",
+         "properties history click write auto override simulate"),
         ("plot(dev['ZN-T'])", "Add points to the History box",
          "Several points: plot(dev['ZN-T'], dev['ZN-SP'])\nA click on a point in the Points box shows its history alone.", "graph chart trend"),
         ("unplot()", "Remove points from the History box",
@@ -69,6 +70,7 @@ _TOPICS: t.Dict[str, t.List[t.Tuple[str, ...]]] = {
     "Connect to a device": [
         ("dev = await BAC0.device('2:5', 5005, bacnet, poll=10)",
          "Connect to a device and build its points",
+         "Or right-click a discovered device in the Devices box (or press c).\n"
          "Address, device instance, bacnet. poll is the seconds between reads of all the points,\n"
          "0 to disable. Other options: object_list, history_size, backup_folder.\n"
          "Address: '2:5' is network 2, MAC 5. '192.168.1.20' is a BACnet/IP device.",
@@ -204,7 +206,8 @@ _TOPICS: t.Dict[str, t.List[t.Tuple[str, ...]]] = {
          "All the points: dev.clear_histories()"),
         ("dev.trendlogs", "TrendLog objects of the device", "", "history"),
         ("await dev['TL-ZN-T'].history", "Read the records of a TrendLog",
-         "No parentheses. TL-ZN-T is the name of a trendLog object of the device.", "trend buffer"),
+         "No parentheses. TL-ZN-T is the name of a trendLog object of the device.\n"
+         "To plot it: click it, after the points in the Points box, or plot(dev['TL-ZN-T']).", "trend buffer plot"),
         ("await dev.save()", "Save the device and its histories to files",
          "Needs pandas. Another name: await dev.save(filename='before-changes')", "backup sql database"),
         ("dev = BAC0.load('Device_5005')", "Open a saved device, without network",

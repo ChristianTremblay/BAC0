@@ -200,7 +200,9 @@ You can change its value with a simple assignment.  BAC0 will write the value to
     mycontroller['point_name'] = 23
 
 The assignment is fire-and-forget: it schedules the write and returns immediately. Errors
-are written to the log. To wait for the write, use the point functions below.
+are written to the log. To wait for the write, use the point functions below. ``write()``,
+``ovr()``, ``auto()`` and ``sim()`` return ``None`` when the device accepts the value. When it
+refuses (ex. write access denied), they don't raise an exception: they return its answer.
 
 Accepted values: a number for analog points; ``True``/``False`` or ``'active'``/``'inactive'``
 for binary points; an integer or one of the state texts for multistate points.

@@ -123,8 +123,8 @@ A TrendLog can also be created manually from its instance ::
 
 Reading the records
 -------------------
-``await trend.history`` reads the new records of the log buffer and returns a pandas
-Series ::
+``await trend.history`` reads the new records of the log buffer (all of them the first time, 10
+per request) and returns a pandas Series ::
 
     his = await trend.history
 

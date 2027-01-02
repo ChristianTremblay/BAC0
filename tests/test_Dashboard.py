@@ -20,7 +20,7 @@ pytest.importorskip("textual")
 pytest.importorskip("plotext")
 
 import BAC0  # noqa: E402
-from BAC0.core.devices.Points import NumericPoint  # noqa: E402
+from BAC0.core.devices.Points import BooleanPoint, EnumPoint, NumericPoint  # noqa: E402
 from BAC0.core.utils import display  # noqa: E402
 from BAC0.core.utils.notes import STDOUT_HANDLER_NAME  # noqa: E402
 from BAC0.scripts import DashboardHelp  # noqa: E402
@@ -28,10 +28,12 @@ from BAC0.tasks.RecurringTask import RecurringTask  # noqa: E402
 from BAC0.scripts.DashboardComplete import complete  # noqa: E402
 from BAC0.scripts.Dashboard import (  # noqa: E402
     CompletionList,
+    ConnectScreen,
     DashboardApp,
     HeaderBar,
     HelpScreen,
     PlotBox,
+    WriteScreen,
     capture_bac0_output,
 )
 
@@ -292,6 +294,409 @@ async def test_select_point(monkeypatch):
                         app.save_screenshot(os.environ["SHOT"])
         finally:
             bacnet.unregister_device(dev)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_write_to_point(monkeypatch):
+    """Right-click (or w): write, override, simulate or auto, with the right requests."""
+    from bacpypes3.apdu import Error
+
+    async with BAC0.start(ip=_ip(), port=47832, localObjName="dashboard_write") as bacnet:
+        dev = FakeDevice(bacnet)
+        dev.properties.network = bacnet
+
+        def add(cls, kind, name, units_state):
+            dev.points.append(cls(device=dev, pointType=kind, pointAddress=1, pointName=name, units_state=units_state))
+
+        add(NumericPoint, "analogOutput", "VLV-O", "percent")
+        add(NumericPoint, "analogValue", "ZN-SP", "degreesCelsius")
+        add(BooleanPoint, "binaryOutput", "FAN-C", ("Stopped", "Running"))
+        add(EnumPoint, "multiStateValue", "MODE", ["Auto", "Heat", "Cool"])
+        ai, ao, av, bo, mv = range(5)
+        bacnet.register_device(dev)
+
+        writes = []
+        device = {}  # (object, property): value
+        refuse = []  # answers to the next writes
+
+        async def write(request):
+            address, kind, instance, prop, value, *priority = request.split()
+            writes.append(f"{kind} {prop} {value} {' '.join(priority)}".strip())
+            if refuse:
+                return refuse.pop(0)
+            if value != "null":
+                device[kind, prop] = {"True": True, "False": False}.get(value, value)
+
+        async def read(request, **kwargs):
+            words = request.replace(":", " ").split()
+            value = device.get((words[-3], words[-1]), 0)
+            if words[-1] != "presentValue":
+                return value
+            return int(value == "active") if "binary" in request else float(value) if "analog" in request else int(value)
+
+        monkeypatch.setattr(bacnet, "_write", write)
+        monkeypatch.setattr(bacnet, "read", read)
+        app = DashboardApp(bacnet, {"dev": dev}, refresh=0.1)
+        try:
+            with capture_bac0_output(app):
+                async with app.run_test(size=(160, 48)) as pilot:
+                    app.show(dev)
+                    await pilot.pause(0.3)
+
+                    async def ask(row):
+                        writes.clear()
+                        app.action_clear_results()
+                        await pilot.click("#points", offset=(20, row + 1), button=3)
+                        await pilot.pause(0.2)
+                        assert isinstance(app.screen, WriteScreen)
+
+                    async def results():
+                        await pilot.pause(0.3)
+                        assert not isinstance(app.screen, WriteScreen)
+                        return " ".join(" ".join(_lines(app, "#results")).split())
+
+                    async def button(name):
+                        await pilot.click(f"#{name}")
+                        return await results()
+
+                    # Output: priority 8. Nothing is written before the answer, and
+                    # the right-click does not select the point
+                    await ask(ao)
+                    assert app.query_one("#points").cursor_row == ao
+                    assert app.selected_point is None and writes == []
+                    assert "priority 8" in str(app.screen.query_one("#write-effects").render())
+                    if os.getenv("SHOT"):
+                        app.save_screenshot(os.environ["SHOT"])
+                    await pilot.press(*"45,5", "enter")  # decimal comma
+                    text = await results()
+                    assert writes == ["analogOutput presentValue 45.5 - 8"]
+                    assert "VLV-O : 45.50 percent OVR" in text
+                    await ask(ao)
+                    await button("auto")
+                    assert writes == ["analogOutput presentValue null - 8"]
+                    assert not dev["VLV-O"].properties.overridden[0]
+
+                    # Value: priority 16, auto too. The value shown is read after the
+                    # write, not the one just read before
+                    await dev["ZN-SP"].value
+                    await ask(av)
+                    await pilot.press(*"22")
+                    assert "ZN-SP : 22.00" in await button("write")
+                    assert writes == ["analogValue presentValue 22 - 16"]
+                    await ask(av)
+                    await button("auto")
+                    assert writes == ["analogValue presentValue null - 16"]
+
+                    # Input: simulated, then back in service
+                    await ask(ai)
+                    await pilot.press(*"-3", "enter")
+                    assert "ZN-T : -3.00 degreesCelsius SIM" in await results()
+                    assert writes[0] == "analogInput outOfService True"
+                    assert writes[1] == "analogInput presentValue -3"
+                    # Same value again: written even if BAC0 believes it is there
+                    await ask(ai)
+                    await pilot.press(*"-3", "enter")
+                    await results()
+                    assert "analogInput presentValue -3" in writes
+                    await ask(ai)
+                    await button("auto")
+                    assert writes == ["analogInput outOfService False"]
+                    assert not dev["ZN-T"].properties.simulated[0]
+
+                    # Binary and multistate: choose a state (the current one is selected)
+                    await ask(bo)
+                    await pilot.press("down", "enter")
+                    assert "FAN-C : True Running OVR" in await button("write")
+                    assert writes == ["binaryOutput presentValue active - 8"]
+                    await ask(bo)
+                    assert app.screen.query_one("#write-states").pressed_index == 1
+                    await pilot.press("escape")
+                    await results()
+                    await ask(mv)
+                    await pilot.click(app.screen.query("RadioButton")[2])
+                    assert "MODE : Cool" in await button("write")
+                    assert writes == ["multiStateValue presentValue 3 - 16"]
+
+                    # Not a number: says so, writes nothing. Cancel. From the keyboard
+                    app.query_one("#points").move_cursor(row=ao)
+                    app.query_one("#points").focus()
+                    writes.clear()
+                    await pilot.press("w")
+                    await pilot.pause(0.2)
+                    await pilot.press(*"abc", "enter")
+                    await pilot.pause(0.2)
+                    assert "Type a number" in str(app.screen.query_one("#write-error").render())
+                    await button("cancel")
+                    assert writes == []
+
+                    # Refused by the device: not shown as written nor overridden
+                    await ask(ao)
+                    refuse.append(Error(service_choice=15, errorClass="property", errorCode="writeAccessDenied"))
+                    await pilot.press(*"50", "enter")
+                    text = await results()
+                    assert "refused by the device" in text and "write-access-denied" in text
+                    assert not dev["VLV-O"].properties.overridden[0]
+
+                    # Offline device: no window
+                    monkeypatch.setitem(display._DEVICE_STATES, "FakeDevice", ("offline", "", "yellow"))
+                    await pilot.click("#points", offset=(20, 1), button=3)
+                    assert "the device is offline" in await results()
+        finally:
+            bacnet.unregister_device(dev)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_connect_to_discovered_device(monkeypatch):
+    """Right-click (or c) on a discovered device: dev_<id> = await BAC0.device(...)."""
+    import asyncio
+
+    from BAC0.core.devices.Device import DeviceDisconnected
+
+    async with BAC0.start(ip=_ip(), port=47833, localObjName="dashboard_connect") as bacnet:
+        bacnet.discoveredDevices = {
+            f"device,{i}": {"object_instance": ("device", i), "address": address, "network_number": {2}}
+            for i, address in ((9001, "2:5"), (9002, "192.168.1.20:47809"))
+        }
+        calls = []
+        release = asyncio.Event()
+        answers = []
+        made = []
+
+        async def device(address, device_id, network):
+            calls.append((address, device_id, network))
+            await release.wait()
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            if answer == "connected":
+                dev = FakeDevice(network)
+                network.register_device(dev)
+                made.append(dev)
+            else:  # BAC0.device() returns a disconnected device when there is no answer
+                dev = object.__new__(DeviceDisconnected)
+                dev.properties = _Props(device_id=device_id, name="", db_name=None)
+            return dev
+
+        monkeypatch.setattr(BAC0, "device", device)
+        # "bacnet" is another application here: the device goes on the one displayed
+        namespace = {"bacnet": "other", "net2": bacnet, "used": 1}
+        app = DashboardApp(bacnet, namespace, refresh=0.1)
+        try:
+            with capture_bac0_output(app):
+                async with app.run_test(size=(160, 48)) as pilot:
+                    await pilot.pause(0.3)
+
+                    async def ask(row=0):
+                        await pilot.click("#devices", offset=(14, row + 2), button=3)
+                        await pilot.pause(0.2)
+
+                    async def results():
+                        await pilot.pause(0.3)
+                        return " ".join(" ".join(_lines(app, "#results")).split())
+
+                    # Default name, command shown; Escape does nothing
+                    await ask(1)
+                    assert isinstance(app.screen, ConnectScreen)
+                    assert app.screen.query_one("#connect-name").value == "dev_9002"
+                    shown = str(app.screen.query_one("#connect-command").render())
+                    assert shown == "dev_9002 = await BAC0.device('192.168.1.20:47809', 9002, net2)"
+                    if os.getenv("SHOT"):
+                        app.save_screenshot(os.environ["SHOT"])
+                    await pilot.press("escape")
+                    await pilot.pause(0.2)
+                    assert calls == [] and "dev_9002" not in namespace
+
+                    # Names that can't be used
+                    await ask()
+                    for name, message in (("2x", "Not a valid name"), ("class", "Not a valid name"),
+                                          ("", "Not a valid name"), ("used", "already used"), ("show", "already used")):
+                        await pilot.press("end", "ctrl+u", *name, "enter")
+                        await pilot.pause(0.1)
+                        assert message in str(app.screen.query_one("#connect-error").render()), name
+                    await pilot.press("escape")
+                    await pilot.pause(0.2)
+                    assert calls == []
+
+                    # No answer, then an error: says so, and the same name can be used again
+                    answers.extend(["nothing", RuntimeError("no route")])
+                    await ask()
+                    await pilot.press("enter")
+                    await pilot.pause(0.2)
+                    assert calls == [("2:5", 9001, bacnet)]
+                    await ask()  # still connecting
+                    assert not isinstance(app.screen, ConnectScreen)
+                    assert "Already connecting" in await results()
+                    release.set()
+                    assert "No answer from device 9001" in await results()
+                    await ask()
+                    await pilot.press("enter")
+                    assert "RuntimeError: no route" in await results()
+
+                    # Connected: its points are shown, and the command is in the history
+                    answers.append("connected")
+                    app.query_one("#devices").focus()
+                    await pilot.press("c")
+                    await pilot.pause(0.2)
+                    await pilot.click("#connect")
+                    text = await results()
+                    assert "Connected: dev_9001 is FakeDev (1 points)" in text
+                    assert namespace["dev_9001"] is made[0] and app.selected_device is made[0]
+                    assert app.query_one("#points").row_count == 1
+                    assert app.query_one("#command").history[-1] == "dev_9001 = await BAC0.device('2:5', 9001, net2)"
+
+                    # Already connected
+                    await ask()
+                    assert not isinstance(app.screen, ConnectScreen)
+                    assert "Already connected to device 9001. It is dev_9001" in await results()
+                    assert len(calls) == 3
+        finally:
+            for dev in made:
+                bacnet.unregister_device(dev)
+
+
+class TrendNetwork:
+    """A trendLog served like a controller does: 10 records or less per request."""
+
+    database = None
+
+    def __init__(self, count, per_request=10, first=1):
+        from bacpypes3.basetypes import DateTime, LogRecord, LogRecordLogDatum, LogStatus
+        from bacpypes3.primitivedata import Date, Time
+
+        self.start = datetime(2026, 12, 1)
+        self.first = first  # oldest sequence number still in the buffer
+        self.per_request = per_request
+        self.requests = []
+        self.fail_at = None
+
+        def record(number):
+            when = self.start + timedelta(minutes=10 * number)
+            datum = {"logStatus": LogStatus([1, 0, 0])} if number == 3 else {"realValue": float(number)}
+            return LogRecord(
+                timestamp=DateTime(date=Date(when.date()), time=Time(when.time())),
+                logDatum=LogRecordLogDatum(**datum),
+            )
+
+        self.record = record
+        self.records = {n: record(n) for n in range(first, count + 1)}
+
+    async def read(self, request, **kwargs):
+        prop = request.split()[-1]
+        if prop == "totalRecordCount":
+            return max(self.records, default=0)
+        if prop == "recordCount":
+            return len(self.records)
+        return _Props(objectIdentifier=("analog-input", 1), deviceIdentifier=None)
+
+    async def readRange(self, request, range_params=None):
+        from bacpypes3.apdu import AbortPDU
+
+        assert request == "2:5 trendLog:7 logBuffer"
+        first, count = range_params[1], min(range_params[4], self.per_request)
+        self.requests.append(first)
+        if self.fail_at is not None and first >= self.fail_at:
+            return AbortPDU(reason=4)
+        return [self.records[n] for n in range(first, first + count) if n in self.records]
+
+
+def _trend(network):
+    from BAC0.core.devices.Trends import TrendLog
+
+    dev = FakeDevice(network)
+    dev.properties.network = network
+    trend = TrendLog("7", dev)
+    trend.properties.object_name = "TL-ZN-T"
+    trend.properties.description = "Zone log"
+    trend.properties.log_interval = 60000
+    dev.trendlogs = [trend]
+    return dev, trend
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("count, per_request, first", [(0, 10, 1), (1, 10, 1), (10, 10, 1), (11, 10, 1), (25, 4, 1), (40, 10, 19)])
+async def test_trend_reads_every_record(count, per_request, first):
+    network = TrendNetwork(count, per_request, first)
+    dev, trend = _trend(network)
+    assert len(await trend.history) == len(network.records)
+
+    # Then only the new ones
+    network.requests.clear()
+    assert len(await trend.history) == len(network.records)
+    assert network.requests == []
+    network.records[count + 1] = network.record(count + 1)
+    assert len(await trend.history) == len(network.records)
+    assert network.requests == [count + 1]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_trend_error_and_plot():
+    from BAC0.core.io.IOExceptions import NoResponseFromController
+
+    network = TrendNetwork(200)
+    dev, trend = _trend(network)
+    network.fail_at = 21
+    with pytest.raises(NoResponseFromController, match="TL-ZN-T"):
+        await trend.history
+    assert len(trend.properties._history_components) == 20
+    network.fail_at = None
+    network.requests.clear()
+    assert len(await trend.history) == 200
+    assert network.requests[0] == 21  # goes on from there
+
+    xs, ys = display.history_xy(trend)
+    assert len(ys) == 199 and 3.0 not in ys  # the log status is not a value
+    assert xs == sorted(xs) and xs[0] == network.start + timedelta(minutes=10)
+    # With a point (its timestamps have a timezone); dates on more than a day
+    text = display.history_plot([trend, dev["ZN-T"]], 100, 20).plain
+    assert "TL-ZN-T (degreesCelsius)" in text and "12-01 00:10" in text
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_select_trendlog():
+    """TrendLogs are listed after the points; a click reads and plots the records."""
+    async with BAC0.start(ip=_ip(), port=47834, localObjName="dashboard_trend") as bacnet:
+        network = TrendNetwork(25)
+        dev, trend = _trend(network)
+        app = DashboardApp(bacnet, {"dev": dev}, refresh=0.1)
+        with capture_bac0_output(app):
+            async with app.run_test(size=(160, 48)) as pilot:
+                app.show(dev)
+                await pilot.pause(0.3)
+                table = app.query_one("#points")
+                assert [str(cell) for cell in table.get_row_at(1)] == [
+                    "trendLog:7", "TL-ZN-T", "-", "0 records", "", "Zone log"
+                ]
+                assert network.requests == []  # listing reads nothing
+
+                await pilot.click("#points", offset=(20, 2))
+                await pilot.pause(0.5)
+                plot = app.query_one(PlotBox)
+                assert len(plot.points) == 1 and plot.points[0] is trend
+                assert network.requests == [1, 11, 21]
+                assert "TL-ZN-T" in str(plot.render())
+                assert [str(cell) for cell in table.get_row_at(1)][2:4] == ["25.00", "25 records"]
+                results = " ".join(" ".join(_lines(app, "#results")).split())
+                assert "analog-input:1" in results and "2026-12-01 00:10:00" in results and "0:10:00" in results
+                assert "ready" in _static(app, "#activity-label")
+                if os.getenv("SHOT"):
+                    app.save_screenshot(os.environ["SHOT"])
+
+                # Not writable; an error is shown and what was read stays plotted
+                await pilot.click("#points", offset=(20, 2), button=3)
+                await pilot.pause(0.2)
+                assert not isinstance(app.screen, WriteScreen)
+                network.records[26] = network.record(26)
+                network.fail_at = 26
+                await _type_in(app, pilot, "plot(dev['ZN-T'], dev.trendlogs[0])")
+                assert len(plot.points) == 2
+                results = " ".join(" ".join(_lines(app, "#results")).split())
+                assert "Can't write to TL-ZN-T: it is a trendLog" in results
+                assert "Records of FakeDev/TL-ZN-T not read" in results
+
+
+async def _type_in(app, pilot, command):
+    app.query_one("#command").focus()
+    await _type(pilot, command)
 
 
 def test_point_tables():

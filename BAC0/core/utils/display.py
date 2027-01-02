@@ -258,6 +258,8 @@ def point_flags(point) -> "Text":
     """
     flags: t.List[t.Tuple[str, str]] = []
     status = getattr(point.properties, "status_flags", None)
+    if isinstance(status, dict):  # trendLog
+        status = getattr(point.properties, "statusFlags", None)
     if status is not None:
         try:
             bits = list(status)
@@ -282,6 +284,8 @@ def point_flags(point) -> "Text":
 
 
 def point_object_id(point) -> str:
+    if hasattr(point.properties, "oid"):  # trendLog
+        return f"trendLog:{point.properties.oid}"
     return f"{point.properties.type}:{point.properties.address}"
 
 
@@ -393,6 +397,41 @@ def point_properties_table(point) -> "Table":
     table.add_column("Value", overflow="fold")
     for prop, value in point.properties.bacnet_properties.items():
         table.add_row(Text(_property_name(prop)), Text(_property_text(value)))
+    return table
+
+
+def trendlog_table(trend) -> "Table":
+    """What BAC0 knows of a trendLog and of the records it read."""
+    props = trend.properties
+    table = Table(
+        title=f"{props.device.properties.name}/{props.object_name} ({point_object_id(trend)})",
+        title_style="bold",
+        title_justify="left",
+        show_header=False,
+        row_styles=["", "on grey11"],
+    )
+    table.add_column(no_wrap=True)
+    table.add_column(overflow="fold")
+    items = trend._plot_items()
+    reference = props.log_device_object_property
+    logged = getattr(reference, "objectIdentifier", None)
+    if logged is not None:
+        other = getattr(reference, "deviceIdentifier", None)
+        where = f" of device {other[1]}" if other is not None else ""
+        table.add_row("Logged object", Text(f"{logged[0]}:{logged[1]}{where}"))
+    if point_description(trend):
+        table.add_row("Description", Text(point_description(trend)))
+    table.add_row("Records", f"{props.record_count} in the device (buffer: {props.buffer_size})")
+    try:
+        interval = int(props.log_interval) / 100  # hundredths of a second
+    except (TypeError, ValueError):  # optional property
+        interval = 0
+    if interval:
+        table.add_row("Interval", str(timedelta(seconds=interval)))
+    table.add_row("Values read", str(len(items)))
+    if items:
+        table.add_row("First", f"{items[0][0]:%Y-%m-%d %H:%M:%S}")
+        table.add_row("Last", f"{items[-1][0]:%Y-%m-%d %H:%M:%S}")
     return table
 
 
@@ -539,21 +578,29 @@ def _history_number(value) -> t.Optional[float]:
 
 
 def history_xy(point) -> t.Tuple[t.List[t.Any], t.List[float]]:
-    """(timestamps, numeric values) of the point history, ready to plot."""
-    history = point.history
-    items = history.items() if hasattr(history, "items") else []
+    """
+    (local timestamps without timezone, numeric values) of the history of a
+    point, or of the records already read of a trendLog, ready to plot.
+    """
+    if hasattr(point, "_plot_items"):  # trendLog: its history reads the network
+        items = point._plot_items()
+    else:
+        history = point.history
+        items = history.items() if hasattr(history, "items") else []
     xs: t.List[t.Any] = []
     ys: t.List[float] = []
     for timestamp, value in items:
         number = _history_number(value)
         if number is not None:
-            xs.append(timestamp)
+            xs.append(_local_naive(timestamp))
             ys.append(number)
     return xs, ys
 
 
 def _plot_label(point) -> str:
     units = point.properties.units_state
+    if units == "None":  # trendLog of an unknown point
+        units = None
     label = str(point.properties.name)
     if isinstance(units, str) or (
         units is not None and not isinstance(units, (list, tuple))
@@ -591,7 +638,7 @@ def history_plot(points: t.Sequence, width: int = 80, height: int = 20):
         (max(xs[-1] for _, xs, _ in series) - min(xs[0] for _, xs, _ in series)).total_seconds(),
         1,
     )
-    time_format = "%H:%M:%S" if span < 3600 else "%H:%M"
+    time_format = "%H:%M:%S" if span < 3600 else "%H:%M" if span < 86400 else "%m-%d %H:%M"
     if hasattr(plt, "clear_figure"):
         return _history_plot_v5(plt, series, width, height, time_format)
     return _history_plot_v6(plt, series, width, height, time_format)

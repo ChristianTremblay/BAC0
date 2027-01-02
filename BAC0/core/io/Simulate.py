@@ -43,6 +43,7 @@ class Simulation:
         to overcome the priority given to "communication error" over out of service.
 
         :param args: String with <addr> <type> <inst> <prop> <value> [ <indx> ] [ <priority> ]
+        :returns: None, or the answer of the device when it refused the value
 
         """
         if not self._started:
@@ -60,9 +61,10 @@ class Simulation:
         ) = WriteProperty._parse_wp_args(args)
 
         if await self.is_out_of_service(args):
-            await self._write(args)
+            response = await self._write(args)
             if vendor_id in VENDORS_REQUIRING_RELIABILITY_FOR_OoS or FORCE_RELIABILITY:
                 await self.force_reliability(args)
+            return response
         else:
             try:
                 await self.out_of_service(args)
@@ -73,7 +75,7 @@ class Simulation:
 
             try:
                 if await self.is_out_of_service(args):
-                    await self._write(
+                    response = await self._write(
                         f"{address} {obj_type} {obj_inst} {prop_id} {value}"
                     )
                     if (
@@ -81,6 +83,7 @@ class Simulation:
                         or FORCE_RELIABILITY
                     ):
                         await self.force_reliability(args)
+                    return response
                 else:
                     raise OutOfServiceNotSet()
             except NoResponseFromController as e:

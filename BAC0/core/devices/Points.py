@@ -404,7 +404,8 @@ class Point:
         :param value: (float) numeric value
         :param prop: (str) property to write. Default = presentValue
         :param priority: (int) priority to which write.
-
+        :returns: None when the device accepted the value, otherwise its answer
+            (error, reject or abort)
         """
         if prop == "description":
             await self.update_description(value)
@@ -423,8 +424,11 @@ class Point:
             except NoResponseFromController:
                 raise
 
-            # Read after the write so history gets updated.
+            # Read after the write so history gets updated (not the value read
+            # just before the write, kept in the cache)
+            self._cache["_previous_read"] = (None, None)
             await self.value
+            return response
 
     async def default(self, value):
         await self.write(value, prop="relinquishDefault")
@@ -442,11 +446,13 @@ class Point:
             or self.properties.simulated[1] != value
             or force is not False
         ):
-            await self.properties.device.properties.network.sim(
+            response = await self.properties.device.properties.network.sim(
                 f"{self.properties.device.properties.address} {self.properties.type} {self.properties.address} presentValue {value}",
                 vendor_id=self.properties.device.properties.vendor_id,
             )
-            self.properties.simulated = (True, value)
+            # Refused: out of service anyway, and the next sim() must try again
+            self.properties.simulated = (True, value if response is None else None)
+            return response
 
     async def out_of_service(self):
         """
@@ -477,12 +483,16 @@ class Point:
         self.properties.simulated = (False, None)
 
     async def ovr(self, value):
-        await self.write(value, priority=8)
-        self.properties.overridden = (True, value)
+        response = await self.write(value, priority=8)
+        if response is None:
+            self.properties.overridden = (True, value)
+        return response
 
     async def auto(self):
-        await self.write("null", priority=8)
-        self.properties.overridden = (False, 0)
+        response = await self.write("null", priority=8)
+        if response is None:
+            self.properties.overridden = (False, 0)
+        return response
 
     async def release_ovr(self):
         await self.write("null", priority=1)
@@ -496,10 +506,12 @@ class Point:
         This is default behaviour of the point  :
         AnalogValue are written to
         AnalogOutput are overridden
+
+        Returns None, or the answer of the device when it refused the value.
         """
         self.log(f"Setting to {value}", level="debug")
         if "characterstring" in self.properties.type.lower():
-            await self.write(value)
+            return await self.write(value)
 
         elif "value" in self.properties.type.lower():
             if str(value).lower() == "auto":
@@ -507,21 +519,21 @@ class Point:
                     "Value was not simulated or overridden, cannot release to auto"
                 )
             # analog value must be written to
-            await self.write(value)
+            return await self.write(value)
 
         elif "output" in self.properties.type.lower():
             # analog output must be overridden
             if str(value).lower() == "auto":
-                await self.auto()
+                return await self.auto()
             else:
-                await self.ovr(value)
+                return await self.ovr(value)
         else:
             # input are left... must be simulated
             if str(value).lower() == "auto":
-                await self.release(value)
+                return await self.release(value)
             else:
                 self.log(f"Simulating to {value}", level="debug")
-                await self.sim(value)
+                return await self.sim(value)
 
     async def _set(self, value):
         """
@@ -813,14 +825,14 @@ class NumericPoint(Point):
 
     async def _set(self, value):
         if str(value).lower() == "auto":
-            await self._setitem(value)
+            return await self._setitem(value)
         else:
             try:
                 if isinstance(value, Point):
                     value = value.lastValue
                 val = float(value)
                 if isinstance(val, float):
-                    await self._setitem(value)
+                    return await self._setitem(value)
             except Exception as error:
                 raise WritePropertyException(f"Problem writing to device : {error}")
 
@@ -969,11 +981,11 @@ class BooleanPoint(Point):
     async def _set(self, value):
         try:
             if value is True:
-                await self._setitem("active")
+                return await self._setitem("active")
             elif value is False:
-                await self._setitem("inactive")
+                return await self._setitem("inactive")
             elif str(value) in ["inactive", "active"] or str(value).lower() == "auto":
-                await self._setitem(value)
+                return await self._setitem(value)
             else:
                 raise ValueError(
                     'Value must be boolean True, False or "active"/"inactive"'
@@ -1117,11 +1129,11 @@ class EnumPoint(Point):
     async def _set(self, value):
         try:
             if isinstance(value, int):
-                await self._setitem(value)
+                return await self._setitem(value)
             elif str(value) in self.properties.units_state:  # type: ignore[operator]
-                await self._setitem(self.properties.units_state.index(value) + 1)
+                return await self._setitem(self.properties.units_state.index(value) + 1)
             elif str(value).lower() == "auto":
-                await self._setitem("auto")
+                return await self._setitem("auto")
             else:
                 raise ValueError(
                     "Value must be integer or correct enum state : {}".format(
@@ -1208,9 +1220,9 @@ class StringPoint(Point):
     async def _set(self, value):
         try:
             if isinstance(value, str):
-                await self._setitem(value)
+                return await self._setitem(value)
             elif isinstance(value, CharacterString):
-                await self._setitem(value.value)
+                return await self._setitem(value.value)
             else:
                 raise ValueError("Value must be string or CharacterString")
         except (Exception, ValueError) as error:

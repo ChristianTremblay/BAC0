@@ -21,13 +21,18 @@ import ast
 import asyncio
 import inspect
 import itertools
+import keyword
 import logging
+import math
 import threading
 import typing as t
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
 
+from ..core.devices.Device import Device
+from ..core.devices.Points import BooleanPoint, DateTimePoint, EnumPoint, NumericPoint
+from ..core.devices.Trends import _TrendLog
 from ..core.utils import display
 from ..core.utils.lookfordependency import check_dependencies
 from ..core.utils.notes import LogList, STDERR_HANDLER_NAME, STDOUT_HANDLER_NAME
@@ -41,8 +46,10 @@ INSTALL_HINT = "The dashboard needs textual and plotext: pip install BAC0[tui]"
 HELP = """\
 Python commands run here, with await (ex. dev = await BAC0.device('2:5', 5005, bacnet)).
   F1, ? or help()    find a command and put it in the command line (?write: search "write")
+  right-click a discovered device (or c): connect to it
   show(dev)          show the points of a device (or click it in Devices)
-                     then click a point: its history and its properties
+                     then click a point or a trendLog: its history and properties
+                     right-click a point (or w): write a value, or auto
   plot(dev['ZN-T'])  add points to the history plot      unplot() remove them
   ?task              how to run a function every N seconds
   clear()            clear this box       quit()  leave
@@ -129,6 +136,16 @@ def capture_bac0_output(app):
         app.log_handler = None
 
 
+def _write_effects(point) -> t.Tuple[str, str]:
+    """What writing to a point and releasing it do, as in Point._setitem."""
+    kind = str(point.properties.type).lower()
+    if "value" in kind:
+        return "Write at priority 16", "release priority 16 (null)"
+    if "output" in kind:
+        return "Override at priority 8", "release priority 8 (null)"
+    return "Simulate: out of service, then write the value", "back in service"
+
+
 if TEXTUAL:
     from textual import events
     from textual.actions import SkipAction
@@ -136,8 +153,20 @@ if TEXTUAL:
     from textual.binding import Binding
     from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
     from textual.coordinate import Coordinate
+    from textual.css.query import NoMatches
     from textual.screen import ModalScreen
-    from textual.widgets import DataTable, Footer, Input, OptionList, ProgressBar, RichLog, Static
+    from textual.widgets import (
+        Button,
+        DataTable,
+        Footer,
+        Input,
+        OptionList,
+        ProgressBar,
+        RadioButton,
+        RadioSet,
+        RichLog,
+        Static,
+    )
     from textual.widgets.option_list import Option
 
     class HeaderBar(Horizontal):
@@ -400,10 +429,199 @@ if TEXTUAL:
                 text.append(f"\n{entry.details}", style="not bold dim default")
             self.query_one("#help-details", Static).update(text)
 
+    class Dialog(ModalScreen):
+        """Small window over the boxes: a question, an error line and buttons."""
+
+        DEFAULT_CSS = """
+        Dialog { align: center middle; }
+        Dialog .dialog-box {
+            width: 70;
+            max-width: 95%;
+            height: auto;
+            max-height: 90%;
+            border: round $accent;
+            border-title-style: bold;
+            background: $surface;
+            padding: 0 1;
+        }
+        Dialog .dialog-error { color: $error; height: auto; }
+        Dialog .dialog-buttons { height: auto; }
+        Dialog Button { margin-right: 2; }
+        """
+        BINDINGS = [
+            Binding("escape", "dismiss", "Close"),
+            # The keys of the app don't work in a modal screen
+            Binding("ctrl+q", "app.quit", "Quit"),
+        ]
+
+        def on_input_submitted(self, event: Input.Submitted) -> None:
+            event.stop()  # not a command for the dashboard
+            self.submit()
+
+        def submit(self) -> None:
+            """Close with the value, or say what is wrong with it."""
+            try:
+                self.dismiss(self.answer())
+            except ValueError as error:
+                self.query_one(".dialog-error", Static).update(display.Text(str(error)))
+
+        def answer(self) -> t.Any:
+            """What the screen returns; ValueError when it is not valid."""
+            raise NotImplementedError
+
+    class ConnectScreen(Dialog):
+        """
+        Name of the variable for a discovered device. Returns the name, or None
+        when cancelled. Nothing is sent here.
+        """
+
+        def __init__(self, device_id: str, command: t.Callable[[str], str], check: t.Callable[[str], None]):
+            super().__init__()
+            self.device_id = device_id
+            self.command = command  # name -> command that will run
+            self.check = check  # ValueError when the name can't be used
+
+        def compose(self) -> ComposeResult:
+            name = f"dev_{self.device_id}"
+            with Vertical(id="connect-box", classes="dialog-box") as box:
+                box.border_title = f"Connect to device {self.device_id}"
+                box.border_subtitle = "Esc: cancel"
+                yield Static("Name of the variable in the command line:")
+                yield Input(name, id="connect-name")
+                yield Static(display.Text(self.command(name), style="dim"), id="connect-command")
+                yield Static("", id="connect-error", classes="dialog-error")
+                with Horizontal(classes="dialog-buttons"):
+                    yield Button("Connect", id="connect", variant="primary")
+                    yield Button("Cancel", id="cancel")
+
+        def on_mount(self) -> None:
+            self.query_one("#connect-name").focus()
+
+        def on_input_changed(self, event: Input.Changed) -> None:
+            event.stop()
+            self.query_one("#connect-command", Static).update(
+                display.Text(self.command(event.value.strip()), style="dim")
+            )
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            event.stop()
+            if event.button.id == "connect":
+                self.submit()
+            else:
+                self.dismiss(None)
+
+        def answer(self) -> str:
+            name = self.query_one("#connect-name", Input).value.strip()
+            self.check(name)
+            return name
+
+    class WriteScreen(Dialog):
+        """
+        Value to write to a point, or "auto" to release it. Returns (value,), or
+        None when cancelled. Nothing is written here.
+        """
+
+        DEFAULT_CSS = """
+        WriteScreen #write-states { width: 100%; height: auto; max-height: 12; }
+        """
+
+        def __init__(self, point):
+            super().__init__()
+            self.point = point
+            # (text, value to write) of each state; empty: the value is typed
+            self.states: t.List[t.Tuple[str, t.Any]] = []
+            names = point.properties.units_state
+            if isinstance(point, BooleanPoint):
+                off, on = names if names and len(names) == 2 else ("OFF", "ON")
+                self.states = [(f"inactive: {off}", False), (f"active: {on}", True)]
+            elif isinstance(point, EnumPoint):
+                self.states = [(f"{i}: {name}", i) for i, name in enumerate(names or [], 1)]
+
+        def _current_state(self) -> t.Any:
+            """Value of the state the point is in, as far as BAC0 knows."""
+            if self.point.lastValue is None:
+                return None
+            number = str(self.point.lastValue).split(":")[0].strip()
+            return number == "1" if isinstance(self.point, BooleanPoint) else number
+
+        def compose(self) -> ComposeResult:
+            write, release = _write_effects(self.point)
+            with Vertical(id="write-box", classes="dialog-box") as box:
+                box.border_title = "Write to a point"
+                box.border_subtitle = "Esc: cancel"
+                yield Static(display.point_line(self.point), id="write-point")
+                yield Static(display.Text(f"{write}. Auto: {release}.", style="dim"), id="write-effects")
+                if self.states:
+                    current = str(self._current_state())
+                    with RadioSet(id="write-states"):
+                        for text, value in self.states:
+                            yield RadioButton(display.Text(text), value=str(value) == current)
+                else:
+                    yield Input(placeholder="Value", id="write-value")
+                yield Static("", id="write-error", classes="dialog-error")
+                with Horizontal(classes="dialog-buttons"):
+                    yield Button("Write", id="write", variant="primary")
+                    yield Button("Auto", id="auto")
+                    yield Button("Cancel", id="cancel")
+
+        def on_mount(self) -> None:
+            self.query_one("#write-states" if self.states else "#write-value").focus()
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            event.stop()
+            if event.button.id == "write":
+                self.submit()
+            else:
+                self.dismiss(("auto",) if event.button.id == "auto" else None)
+
+        def answer(self) -> t.Tuple[t.Any]:
+            return (self.value(),)
+
+        def value(self) -> t.Any:
+            if self.states:
+                index = self.query_one("#write-states", RadioSet).pressed_index
+                if index < 0:
+                    raise ValueError("Choose a state")
+                return self.states[index][1]
+            text = self.query_one("#write-value", Input).value.strip()
+            if not text:
+                raise ValueError("Type a value")
+            if isinstance(self.point, EnumPoint):
+                if not text.isdigit():
+                    raise ValueError("Type the number of the state")
+                return int(text)
+            if isinstance(self.point, NumericPoint):
+                text = text.replace(",", ".")
+                try:
+                    valid = math.isfinite(float(text))
+                except ValueError:
+                    valid = False
+                if not valid:
+                    raise ValueError("Type a number")
+            return text
+
     class ClickTable(DataTable):
-        """Table of rows where one click selects (DataTable wants a second one)."""
+        """
+        Table of rows where one click selects (DataTable wants a second one), and
+        a right-click calls ask(row).
+        """
+
+        def ask(self, row: int) -> None:
+            raise NotImplementedError
+
+        def action_ask(self) -> None:
+            if self.is_valid_row_index(self.cursor_row):
+                self.ask(self.cursor_row)
 
         def on_click(self, event: events.Click) -> None:
+            if event.button == 3:
+                event.prevent_default()
+                event.stop()
+                row = event.style.meta.get("row", -1)
+                if self.is_valid_row_index(row):
+                    self.move_cursor(row=row, scroll=False)
+                    self.ask(row)
+                return
             # Runs before the handler of DataTable, which selects the cell clicked
             # when the cursor is already on it
             meta = event.style.meta
@@ -411,6 +629,23 @@ if TEXTUAL:
                 clicked = Coordinate(meta["row"], meta["column"])
                 if self.is_valid_coordinate(clicked):
                     self.cursor_coordinate = clicked
+
+    class PointsTable(ClickTable):
+        """Points of a device: a right-click, or w, asks for a value to write."""
+
+        BINDINGS = [Binding("w", "ask", "Write / auto")]
+
+        def ask(self, row: int) -> None:
+            self.app.ask_value(row)
+
+    class DevicesTable(ClickTable):
+        """Devices: a right-click, or c, connects to a discovered device."""
+
+        BINDINGS = [Binding("c", "ask", "Connect")]
+
+        def ask(self, row: int) -> None:
+            key = self.coordinate_to_cell_key(Coordinate(row, 0)).row_key.value
+            self.app.ask_connect(key)
 
     class PlotBox(Static):
         """History plot of the points given to plot(); redrawn at its size."""
@@ -485,6 +720,7 @@ if TEXTUAL:
             self._shown_points: t.List[t.Any] = []  # rows of the Points box
             self._point_rows: t.List[t.Tuple[t.Any, ...]] = []  # and their cells
             self._reading_points: t.Set[int] = set()  # id() of the points being read
+            self._connecting: t.Set[str] = set()  # instances of the devices being connected
             self.log_handler: t.Optional[_DashboardLogHandler] = None
             # what is running (commands, BAC0 operations): token -> label
             self._activities: t.Dict[int, str] = {}
@@ -515,13 +751,13 @@ if TEXTUAL:
             )
             yield HeaderBar(identity, id="header")
             with Grid():
-                yield ClickTable(id="devices", classes="box", cursor_type="row", zebra_stripes=True)
+                yield DevicesTable(id="devices", classes="box", cursor_type="row", zebra_stripes=True)
                 with Vertical(id="points-box", classes="box"):
                     yield Static(
                         display.Text("show(dev), or select a registered device in Devices", style="dim"),
                         id="points-hint",
                     )
-                    yield ClickTable(id="points", cursor_type="row", zebra_stripes=True)
+                    yield PointsTable(id="points", cursor_type="row", zebra_stripes=True)
                 with VerticalScroll(id="tasks-box", classes="box"):
                     yield Static(id="tasks")
                 yield PlotBox(id="plot", classes="box")
@@ -587,7 +823,7 @@ if TEXTUAL:
             if count:
                 text = display.Text(
                     f"Discovery done: {count} device{'s' if count > 1 else ''} found. "
-                    "Select one in Devices to see how to connect to it.",
+                    "Right-click one in Devices (or press c) to connect to it.",
                     style="green",
                 )
             else:
@@ -683,12 +919,15 @@ if TEXTUAL:
             self.refresh_points()
 
         def plot(self, *points) -> None:
-            """Add points to the History box."""
+            """Add points to the History box (the records of a trendLog are read first)."""
             box = self.query_one(PlotBox)
             for point in points:
                 # Not "in": == compares the values of points, and can read them
                 if not any(point is each for each in box.points):
                     box.points.append(point)
+                if isinstance(point, _TrendLog) and id(point) not in self._reading_points:
+                    self._reading_points.add(id(point))
+                    self.run_worker(self.read_trend(point), group="properties")
             box.redraw()
 
         def unplot(self, *points) -> None:
@@ -702,9 +941,35 @@ if TEXTUAL:
             self.selected_point = point
             self.unplot()
             self.plot(point)
+            if isinstance(point, _TrendLog):  # plot() reads it
+                return
             if id(point) not in self._reading_points:
                 self._reading_points.add(id(point))
                 self.run_worker(self.show_properties(point), group="properties")
+
+        async def read_trend(self, trend) -> None:
+            """Read the new records of a trendLog, then plot them."""
+            name = f"{trend.properties.device.properties.name}/{trend.properties.name}"
+            problem = None
+            token = self.begin(f"Reading {name}")
+            try:
+                if display.device_state(trend.properties.device)[0] in ("offline", "disconnected"):
+                    problem = "the device is offline"
+                else:
+                    await trend.history
+            except Exception as error:
+                problem = str(error) or type(error).__name__
+            finally:
+                self._reading_points.discard(id(trend))
+                self.end(token)
+            box = self.query_one(PlotBox)
+            if not any(trend is each for each in box.points):  # removed since
+                return
+            if problem:
+                self.write_result(display.Text(f"Records of {name} not read: {problem}.", style="yellow"))
+            self.write_result(display.trendlog_table(trend))
+            self.refresh_points()
+            box.redraw()
 
         async def show_properties(self, point) -> None:
             """Read the BACnet properties of a point and show them in Results."""
@@ -740,14 +1005,151 @@ if TEXTUAL:
             if point.properties.bacnet_properties:
                 self.write_result(display.point_properties_table(point))
 
+        def ask_connect(self, key: str) -> None:
+            """Ask for a variable name, then connect to a discovered device."""
+            for device in self.bacnet.registered_devices:
+                if str(device.properties.device_id) == key:
+                    names = [name for name, value in self.namespace.items() if value is device and name != "_"]
+                    known = f" It is {names[0]} in the command line." if names else ""
+                    self.write_result(display.Text(f"Already connected to device {key}.{known}", style="yellow"))
+                    return
+            if key in self._connecting:
+                self.write_result(display.Text(f"Already connecting to device {key}.", style="yellow"))
+                return
+            address = next(
+                (
+                    str(each["address"])
+                    for each in (self.bacnet.discoveredDevices or {}).values()
+                    if str(each["object_instance"][1]) == key
+                ),
+                None,
+            )
+            if address is None:
+                return
+            # With several BAC0 applications, "bacnet" can be another one
+            network = "bacnet"
+            if self.namespace.get(network) is not self.bacnet:
+                network = next((n for n, value in self.namespace.items() if value is self.bacnet), network)
+
+            def command(name: str) -> str:
+                return f"{name} = await BAC0.device({address!r}, {key}, {network})"
+
+            def check(name: str) -> None:
+                if not name.isidentifier() or keyword.iskeyword(name):
+                    raise ValueError("Not a valid name: use letters, digits and _, not a digit first")
+                used = self.namespace.get(name)
+                # The same device, disconnected since or never reached, can be replaced
+                if name in self.namespace and not (
+                    isinstance(used, Device) and str(used.properties.device_id) == key
+                ):
+                    raise ValueError(f"{name} is already used: choose another name")
+
+            def answered(name: t.Optional[str]) -> None:
+                if name is not None and key not in self._connecting:
+                    self._connecting.add(key)
+                    self.run_worker(self.connect_device(key, name, command(name)), group="commands")
+
+            self.push_screen(ConnectScreen(key, command, check), answered)
+
+        async def connect_device(self, key: str, name: str, command: str) -> None:
+            """Run the command that connects to a device, then show its points."""
+            before = self.namespace.get(name)
+            self.query_one("#command", CommandInput).remember(command)
+            self.write_result(display.Text(f">>> {command}", style="bold cyan"))
+            try:
+                await self.run_command(command)
+            finally:
+                self._connecting.discard(key)
+            device = self.namespace.get(name)
+            if device is before:  # run_command showed the error
+                return
+            if any(device is each for each in self.bacnet.registered_devices):
+                count = len(device.points)
+                self.write_result(
+                    display.Text(f"Connected: {name} is {device.properties.name} ({count} points).", style="green")
+                )
+                self.show(device)
+            else:
+                self.write_result(
+                    display.Text(f"No answer from device {key}: see the BAC0 log. Right-click it to try again.", style="yellow")
+                )
+
+        def ask_value(self, row: int) -> None:
+            """Ask for a value to write to a point of the Points box, or auto."""
+            if row >= len(self._shown_points):
+                return
+            point = self._shown_points[row]
+            problem = None
+            if isinstance(point, _TrendLog):
+                problem = "it is a trendLog"
+            elif display.device_state(point.properties.device)[0] in ("offline", "disconnected"):
+                problem = "the device is offline"
+            elif isinstance(point, DateTimePoint):
+                problem = "BAC0 can't write dates yet"
+            if problem:
+                self.write_result(
+                    display.Text(f"Can't write to {point.properties.name}: {problem}.", style="yellow")
+                )
+                return
+
+            def answered(answer: t.Optional[t.Tuple[t.Any]]) -> None:
+                if answer is not None:
+                    self.run_worker(self.write_point(point, answer[0]), group="writes")
+
+            self.push_screen(WriteScreen(point), answered)
+
+        async def write_point(self, point, value) -> None:
+            """
+            Write, override or simulate, as dev['point'] = value does, or release
+            the point ("auto"), then show the value read after that.
+            """
+            name = f"{point.properties.device.properties.name}/{point.properties.name}"
+            kind = str(point.properties.type).lower()
+            is_input = not ("value" in kind or "output" in kind)
+            release = isinstance(value, str) and value == "auto"
+            action = "Auto" if release else f"Write {value}"
+            token = self.begin(f"{action}: {name}")
+            try:
+                if release and "value" in kind:  # _set refuses auto for a value
+                    refused = await point.write("null", priority=16)
+                else:
+                    if is_input and point.properties.simulated[0]:
+                        # Write even if BAC0 believes it already simulates this value
+                        point.properties.simulated = (True, None)
+                    refused = await point._set(value)
+                if is_input:  # write() reads the value of the others
+                    point._cache["_previous_read"] = (None, None)
+                    await point.value
+            except Exception as error:
+                self.write_result(
+                    display.Text(f"{action}: {name}: {str(error) or type(error).__name__}", style="bold red")
+                )
+                return
+            finally:
+                self.end(token)
+            if refused is not None:
+                self.write_result(
+                    display.Text(f"{action}: {name}: refused by the device: {refused}", style="bold red")
+                )
+                return
+            write_effect, release_effect = _write_effects(point)
+            text = display.Text(f"{action} sent ({release_effect if release else write_effect}). ", style="green")
+            text.append("Now ", style="not bold default")
+            text.append_text(display.point_line(point))
+            self.write_result(text)
+            self.refresh_points()
+
         # --- refresh ------------------------------------------------------------
 
         def refresh_boxes(self) -> None:
-            self.refresh_devices()
-            self.query_one("#tasks", Static).update(display.tasks_table(Task.tasks, title=""))
-            self.query_one("#tasks-box").border_title = f"Tasks ({len(Task.tasks)})"
-            self.refresh_points()
-            self.query_one(PlotBox).redraw()
+            try:
+                self.refresh_devices()
+                self.query_one("#tasks", Static).update(display.tasks_table(Task.tasks, title=""))
+                self.query_one("#tasks-box").border_title = f"Tasks ({len(Task.tasks)})"
+                self.refresh_points()
+                self.query_one(PlotBox).redraw()
+            except NoMatches:  # the boxes are being removed: the dashboard is closing
+                pass
 
         def _device_rows(self) -> t.List[t.Tuple[str, ...]]:
             rows: t.Dict[str, t.List[t.Any]] = {}
@@ -796,7 +1198,7 @@ if TEXTUAL:
             table = self.query_one("#points", DataTable)
             table.display = True
             self.query_one("#points-box").border_title = f"Points of {device.properties.name}"
-            points = list(device.points)
+            points = [*device.points, *getattr(device, "trendlogs", [])]
             rows = [display.point_row(point) for point in points]
             same = len(points) == len(self._shown_points) and all(
                 new is old for new, old in zip(points, self._shown_points)
@@ -826,7 +1228,7 @@ if TEXTUAL:
                     return
             self.write_result(
                 display.Text(
-                    f"Device {key} is not registered: dev = await BAC0.device(address, {key}, bacnet)",
+                    f"Not connected to device {key} yet: right-click it, or press c.",
                     style="yellow",
                 )
             )
