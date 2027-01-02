@@ -9,6 +9,7 @@ Points.py - Definition of points so operations on Read results are more convenie
 """
 
 import asyncio
+import contextlib
 import inspect
 import typing as t
 from collections import namedtuple
@@ -1576,55 +1577,62 @@ class COVPointSubscription:
                 self.lifetime,
             ) as scm:
                 cov_fini_task_monitor = asyncio.create_task(self.cov_fini.wait())
-                while not self.cov_fini.is_set():
-                    incoming: asyncio.Future = asyncio.ensure_future(scm.get_value())
-                    done, _ = await asyncio.wait(
-                        [
-                            incoming,
-                            cov_fini_task_monitor,
-                        ],
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if self.cov_fini.is_set():
-                        incoming.cancel()
-                        break
-
-                    if incoming in done:
-                        property_identifier, property_value = incoming.result()
-                        self.point.log(
-                            f"COV notification received for {self.point.properties.name} | {property_identifier} -> {type(property_identifier)} with value {property_value} | {property_value} -> {type(property_value)}",
-                            level="info",
+                try:
+                    while not self.cov_fini.is_set():
+                        incoming: asyncio.Future = asyncio.ensure_future(scm.get_value())
+                        done, _ = await asyncio.wait(
+                            [
+                                incoming,
+                                cov_fini_task_monitor,
+                            ],
+                            return_when=asyncio.FIRST_COMPLETED,
                         )
-                        if property_identifier == PropertyIdentifier.presentValue:
-                            val = Base.extract_value_from_primitive_data(property_value)
-                            self.point._trend(val)
-                        elif property_identifier == PropertyIdentifier.statusFlags:
-                            self.point.properties.status_flags = property_value
-                        else:
-                            self.point._log.warning(
-                                f"Unsupported COV property identifier {property_identifier}"
-                            )
-                        if callable(self.callback):
+                        if self.cov_fini.is_set():
+                            incoming.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await incoming
+                            break
+
+                        if incoming in done:
+                            property_identifier, property_value = incoming.result()
                             self.point.log(
-                                f"Calling callback for {self.point.properties.name}",
-                                level="debug",
+                                f"COV notification received for {self.point.properties.name} | {property_identifier} -> {type(property_identifier)} with value {property_value} | {property_value} -> {type(property_value)}",
+                                level="info",
                             )
-                            if inspect.iscoroutinefunction(self.callback):
-                                await self.callback(
-                                    property_identifier=property_identifier,
-                                    property_value=property_value,
-                                )
-                            elif hasattr(self.callback, "__call__"):
-                                self.callback(
-                                    property_identifier=property_identifier,
-                                    property_value=property_value,
-                                )
+                            if property_identifier == PropertyIdentifier.presentValue:
+                                val = Base.extract_value_from_primitive_data(property_value)
+                                self.point._trend(val)
+                            elif property_identifier == PropertyIdentifier.statusFlags:
+                                self.point.properties.status_flags = property_value
                             else:
-                                self.point.log(
-                                    f"Callback {self.callback} is not callable",
-                                    level="error",
+                                self.point._log.warning(
+                                    f"Unsupported COV property identifier {property_identifier}"
                                 )
-                await cov_fini_task_monitor
+                            if callable(self.callback):
+                                self.point.log(
+                                    f"Calling callback for {self.point.properties.name}",
+                                    level="debug",
+                                )
+                                if inspect.iscoroutinefunction(self.callback):
+                                    await self.callback(
+                                        property_identifier=property_identifier,
+                                        property_value=property_value,
+                                    )
+                                elif hasattr(self.callback, "__call__"):
+                                    self.callback(
+                                        property_identifier=property_identifier,
+                                        property_value=property_value,
+                                    )
+                                else:
+                                    self.point.log(
+                                        f"Callback {self.callback} is not callable",
+                                        level="error",
+                                    )
+                finally:
+                    if not cov_fini_task_monitor.done():
+                        cov_fini_task_monitor.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await cov_fini_task_monitor
         except Exception as e:
             self.point.log(f"Error in COV subscription : {e}", level="error")
 
