@@ -451,9 +451,17 @@ if TEXTUAL:
             Binding("ctrl+l", "clear_results", "Clear results"),
         ]
 
-        def __init__(self, bacnet, namespace: t.Optional[t.Dict[str, t.Any]] = None, refresh: float = 1.0):
+        def __init__(
+            self,
+            bacnet,
+            namespace: t.Optional[t.Dict[str, t.Any]] = None,
+            refresh: float = 1.0,
+            discover: bool = False,
+        ):
             super().__init__()
             self.bacnet = bacnet
+            self.discover_on_start = discover
+            self.discovering = False  # the discovery done when the dashboard opens
             self.refresh_delay = refresh
             self.selected_device = None
             self.log_handler: t.Optional[_DashboardLogHandler] = None
@@ -517,6 +525,52 @@ if TEXTUAL:
             self.refresh_boxes()
             self.set_interval(self.refresh_delay, self.refresh_boxes)
             self.query_one("#command", CommandInput).focus()
+            # Nothing to look for when the dashboard is opened again
+            if self.discover_on_start and not self.bacnet.discoveredDevices:
+                self.run_worker(self.discover_devices(), group="discovery")
+
+        async def discover_devices(self) -> None:
+            """
+            Discovery done when the dashboard opens. The activity bar shows its
+            steps (display.status), the Devices title and Results tell the rest.
+            """
+            self.discovering = True
+            self.show_devices_title()
+            self.write_result(
+                display.Text(
+                    "Looking for BACnet devices, as bacnet.discover() does. "
+                    "You can type commands in the meantime.",
+                    style="cyan",
+                )
+            )
+            try:
+                while not self.bacnet._initialized:  # BAC0.start() just called in the REPL
+                    await asyncio.sleep(0.1)
+                await self.bacnet._discover()
+            except Exception as error:
+                self.write_result(
+                    display.Text(f"Discovery failed: {type(error).__name__}: {error}", style="bold red")
+                )
+                return
+            finally:
+                self.discovering = False
+                if self.is_running:
+                    self.refresh_devices()
+                    self.show_devices_title()
+            count = len(self.bacnet.discoveredDevices or {})
+            if count:
+                text = display.Text(
+                    f"Discovery done: {count} device{'s' if count > 1 else ''} found. "
+                    "Select one in Devices to see how to connect to it.",
+                    style="green",
+                )
+            else:
+                text = display.Text(
+                    "Discovery done: no device found. Check the IP address and the port of BAC0 "
+                    "(top line), then try again with bacnet.discover(). ?discover shows the options.",
+                    style="yellow",
+                )
+            self.write_result(text)
 
         # --- activity bar (also the sink of display.status) ------------------
 
@@ -655,9 +709,14 @@ if TEXTUAL:
             table.clear()
             for row in rows:
                 table.add_row(*row, key=row[0])
-            table.border_title = f"Devices ({len(rows)})"
+            self.show_devices_title()
             if rows:
                 table.move_cursor(row=min(cursor, len(rows) - 1))
+
+        def show_devices_title(self) -> None:
+            table = self.query_one("#devices", DataTable)
+            searching = " - searching..." if self.discovering else ""
+            table.border_title = f"Devices ({table.row_count}){searching}"
 
         def refresh_points(self) -> None:
             box = self.query_one("#points", Static)
@@ -730,6 +789,7 @@ async def dashboard(
     namespace: t.Optional[t.Dict[str, t.Any]] = None,
     *,
     refresh: float = 1.0,
+    discover: bool = True,
 ) -> None:
     """
     Open the BAC0 dashboard in the terminal until Ctrl+Q (or quit()).
@@ -738,9 +798,11 @@ async def dashboard(
     :param namespace: variables available in the command line. Pass globals()
         to use your own variables, and keep what you create there.
     :param refresh: seconds between box refreshes
+    :param discover: look for the devices of the network when the dashboard opens
+        (like bacnet.discover()), unless BAC0 already discovered some
     """
     if not TEXTUAL:
         raise ImportError(INSTALL_HINT)
-    app = DashboardApp(bacnet, namespace, refresh=refresh)
+    app = DashboardApp(bacnet, namespace, refresh=refresh, discover=discover)
     with capture_bac0_output(app):
         await app.run_async()

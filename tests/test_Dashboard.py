@@ -551,3 +551,88 @@ async def test_help_recurring_task():
                 await run(once)
                 assert any("OAT is 10" in line for line in _lines(app, "#log"))
                 assert not any("Error" in line for line in _lines(app, "#results"))
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_discovery_on_start(monkeypatch):
+    """The dashboard discovers the devices when it opens, and says so."""
+    import asyncio
+
+    async with BAC0.start(ip=_ip(), port=47829, localObjName="dashboard_discover") as bacnet:
+        calls = []
+        release = asyncio.Event()
+        found = {
+            "device,1234": {"object_instance": ("device", 1234), "address": "2:7", "network_number": {2}}
+        }
+        outcome = {}
+
+        async def fake_discover():
+            calls.append(1)
+            with display.status(bacnet._log, "Discovery: local Who-Is"):
+                await release.wait()
+            if "error" in outcome:
+                raise outcome["error"]
+            bacnet.discoveredDevices = outcome["devices"]
+
+        monkeypatch.setattr(bacnet, "_discover", fake_discover)
+
+        async def open_dashboard(discover=True):
+            """Returns Results, then the title and activity during and after."""
+            release.clear()
+            app = DashboardApp(bacnet, {}, refresh=0.2, discover=discover)
+            with capture_bac0_output(app):
+                async with app.run_test(size=(160, 48)) as pilot:
+                    await pilot.pause(0.3)
+                    during = app.query_one("#devices").border_title, _static(app, "#activity-label")
+                    await _type(pilot, "20 + 22")  # the command line works meanwhile
+                    assert "42" in _lines(app, "#results")
+                    release.set()
+                    await pilot.pause(0.3)
+                    after = app.query_one("#devices").border_title, _static(app, "#activity-label")
+                    return " ".join(_lines(app, "#results")), during, after
+
+        # Nothing found: says what to check
+        outcome["devices"] = None
+        results, during, after = await open_dashboard()
+        assert "Looking for BACnet devices" in results
+        assert "searching" in during[0] and "local Who-Is" in during[1]
+        assert after[0] == "Devices (0)" and "ready" in after[1]
+        assert "no device found" in results
+
+        # An error is shown, the dashboard stays open
+        outcome["error"] = RuntimeError("no route")
+        results, _, after = await open_dashboard()
+        assert "Discovery failed: RuntimeError: no route" in results
+        assert after[0] == "Devices (0)"
+        del outcome["error"]
+
+        # Not asked for
+        assert len(calls) == 2
+        results, during, _ = await open_dashboard(discover=False)
+        assert len(calls) == 2
+        assert "Looking for" not in results and "searching" not in during[0]
+
+        outcome["devices"] = found
+        results, _, after = await open_dashboard()
+        assert len(calls) == 3
+        assert "1 device found" in results
+        assert after[0] == "Devices (1)"
+
+        # Opened again: the devices are already known
+        await open_dashboard()
+        assert len(calls) == 3
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_quit_during_discovery():
+    """Ctrl+Q does not wait for the (real) discovery."""
+    async with BAC0.start(ip=_ip(), port=47830, localObjName="dashboard_quit") as bacnet:
+        app = DashboardApp(bacnet, {}, discover=True)
+        with capture_bac0_output(app):
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause(0.3)
+                assert app.discovering
+                await pilot.press("ctrl+q")
+        assert not app.discovering
+        assert app._exception is None
+        assert not bacnet.discoveredDevices

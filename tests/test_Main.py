@@ -52,6 +52,9 @@ def test_only_given_options_are_passed():
         "localObjName": "BAC0-Site-A",
     }
     assert args.refresh == 2.0
+    # The dashboard discovers the devices by default
+    assert args.discover is True
+    assert cli.parse_args(["--no-discover"]).discover is False
 
 
 def test_version(capsys):
@@ -69,17 +72,19 @@ def test_without_textual(monkeypatch, capsys):
 async def test_main_starts_bac0_and_opens_dashboard(monkeypatch):
     opened = {}
 
-    async def fake_dashboard(bacnet, namespace=None, *, refresh=1.0):
+    async def fake_dashboard(bacnet, namespace=None, *, refresh=1.0, discover=True):
         opened["bacnet"] = bacnet
         opened["started"] = bacnet._initialized
         opened["refresh"] = refresh
+        opened["discover"] = discover
 
     monkeypatch.setattr(BAC0, "dashboard", fake_dashboard)
-    args = cli.parse_args(["--ip", _ip(), "--port", "47823", "--name", "cli_test", "--refresh", "0.5"])
+    args = cli.parse_args(["--ip", _ip(), "--port", "47823", "--name", "cli_test", "--refresh", "0.5", "--no-discover"])
     await cli.main(args)
 
     assert opened["started"] is True
     assert opened["bacnet"].localObjName == "cli_test"
     assert opened["refresh"] == 0.5
+    assert opened["discover"] is False
     # Leaving the dashboard disconnects BAC0
     assert opened["bacnet"]._initialized is False

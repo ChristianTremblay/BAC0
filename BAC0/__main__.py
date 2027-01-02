@@ -9,6 +9,7 @@ python -m BAC0 (or the ``bac0`` command): start BAC0 and open the dashboard.
 
     python -m BAC0                          # connection from BAC0_* / .env
     python -m BAC0 --ip 192.168.1.10/24     # options win over the environment
+    python -m BAC0 --no-discover            # don't look for devices when it opens
 
 Ctrl+Q (or quit()) leaves the dashboard, disconnects BAC0 and ends the program.
 """
@@ -57,6 +58,12 @@ def parse_args(argv: t.Optional[t.Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--refresh", type=float, default=1.0, help="seconds between box refreshes (default 1)"
     )
+    parser.add_argument(
+        "--no-discover",
+        dest="discover",
+        action="store_false",
+        help="don't look for the devices of the network when the dashboard opens",
+    )
     parser.add_argument("--version", action="store_true", help="print the BAC0 version and exit")
     return parser.parse_args(argv)
 
@@ -74,7 +81,7 @@ async def main(args: argparse.Namespace) -> None:
     import BAC0
 
     async with BAC0.start(**start_kwargs(args)) as bacnet:
-        await BAC0.dashboard(bacnet, {}, refresh=args.refresh)
+        await BAC0.dashboard(bacnet, {}, refresh=args.refresh, discover=args.discover)
 
 
 def run(argv: t.Optional[t.Sequence[str]] = None) -> int:

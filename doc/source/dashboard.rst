@@ -48,6 +48,7 @@ Option                      Example                          Variable
 ``--device-id``             ``3056``                         ``BAC0_DEVICEID``
 ``--name``                  ``BAC0-Site-A``                  ``BAC0_OBJECTNAME``
 ``--refresh``               ``2`` (seconds, default 1)
+``--no-discover``           no discovery when it opens
 ``--version``               print the BAC0 version
 ==========================  ===============================  ======================
 
@@ -72,7 +73,24 @@ variables (``dev``...) are available there, and what you create in the dashboard
 still there after you leave it. Without it, the command line knows ``bacnet``, ``BAC0``
 and ``asyncio``.
 
-``refresh=1.0`` sets the seconds between box refreshes.
+``refresh=1.0`` sets the seconds between box refreshes, and ``discover=False`` opens the
+dashboard without a discovery.
+
+Discovery when it opens
+.......................
+The dashboard looks for the devices of the network when it opens, like ``bacnet.discover()``
+does: it finds the known networks, then sends a Who-Is on each one (or a local broadcast when
+there is none). It takes a few seconds, and you can type commands in the meantime:
+
+- the title of the Devices box shows ``searching...``, and the activity bar shows each step
+- the Results box tells when it starts, then how many devices were found. The Devices box
+  fills when the discovery ends.
+
+There is no discovery when BAC0 already discovered devices, ex. when you open the dashboard a
+second time. Use ``bacnet.discover()`` to search again.
+
+To send nothing on the network when the dashboard opens, start it with
+``python -m BAC0 --no-discover``, or ``await BAC0.dashboard(bacnet, globals(), discover=False)``.
 
 Boxes
 -----
