@@ -103,23 +103,42 @@ It shows ``ready`` when nothing runs.
 Box         Content
 ==========  =================================================================================
 Devices     Discovered devices (``bacnet.discoveredDevices``) and registered devices
-            (``BAC0.device(...)``) with their state, sorted by device instance. Select a
-            registered device (Enter or click) to show its points.
+            (``BAC0.device(...)``) with their state, sorted by device instance. Click a
+            registered device (or Enter) to show its points.
 Points      Points of the selected device with their last value, units / state, flags and
-            description (the table of :ref:`display-points`).
+            description (the table of :ref:`display-points`). Click a point (or Enter) to
+            show its history and its properties: see :ref:`dashboard-point`.
 Tasks       BAC0 tasks: polling, ping, cleanup... with their period, number of runs and
             last duration.
-History     Plot of the histories of the points given to ``plot()``. Binary and multistate
+History     Plot of the history of the point selected in the Points box, or of the points
+            given to ``plot()``. Binary and multistate
             points are drawn with their state number.
 BAC0 log    BAC0 log messages (INFO and above), and warnings from other libraries
             (bacpypes3). They don't go to the terminal while the dashboard runs.
-Results     Results of the commands, and what BAC0 prints (ex. ``await bacnet.devices``).
+Results     Results of the commands, the properties of the selected point, and what BAC0 prints (ex. ``await bacnet.devices``).
             Rich objects show as tables (``dev.points``).
 ==========  =================================================================================
 
 The boxes only show what BAC0 already knows (last values, histories): refreshing them
 sends nothing on the network. Values change when BAC0 polls or receives COV
 notifications.
+
+.. _dashboard-point:
+
+Select a point
+..............
+Click a point in the Points box (or move to it with the arrows and press Enter):
+
+- the History box shows the history of this point, in place of what was plotted. Use
+  ``plot()`` to add other points to compare.
+- the Results box shows all its BACnet properties. They are read on the network each time you
+  select the point, with one ReadPropertyMultiple request.
+
+The history is the one BAC0 keeps in memory: one value each time the point is read. Without
+polling, there is not much to plot.
+
+When the properties can't be read (offline device, no answer, device that doesn't support
+ReadPropertyMultiple), Results tells why and shows the last ones read, if any.
 
 Command line
 ------------

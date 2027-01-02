@@ -41,7 +41,8 @@ INSTALL_HINT = "The dashboard needs textual and plotext: pip install BAC0[tui]"
 HELP = """\
 Python commands run here, with await (ex. dev = await BAC0.device('2:5', 5005, bacnet)).
   F1, ? or help()    find a command and put it in the command line (?write: search "write")
-  show(dev)          show the points of a device (or select it in Devices)
+  show(dev)          show the points of a device (or click it in Devices)
+                     then click a point: its history and its properties
   plot(dev['ZN-T'])  add points to the history plot      unplot() remove them
   ?task              how to run a function every N seconds
   clear()            clear this box       quit()  leave
@@ -129,10 +130,12 @@ def capture_bac0_output(app):
 
 
 if TEXTUAL:
+    from textual import events
     from textual.actions import SkipAction
     from textual.app import App, ComposeResult
     from textual.binding import Binding
     from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+    from textual.coordinate import Coordinate
     from textual.screen import ModalScreen
     from textual.widgets import DataTable, Footer, Input, OptionList, ProgressBar, RichLog, Static
     from textual.widgets.option_list import Option
@@ -182,7 +185,8 @@ if TEXTUAL:
                 text.update(display.Text(label, overflow="ellipsis", no_wrap=True))
 
         def tick(self) -> None:
-            self.query_one("#clock", Static).update(datetime.now().strftime("%H:%M:%S"))
+            for clock in self.query("#clock").results(Static):  # none while closing
+                clock.update(datetime.now().strftime("%H:%M:%S"))
 
     class CommandInput(Input):
         """Input with a command history (Up / Down) and Tab completion."""
@@ -396,6 +400,18 @@ if TEXTUAL:
                 text.append(f"\n{entry.details}", style="not bold dim default")
             self.query_one("#help-details", Static).update(text)
 
+    class ClickTable(DataTable):
+        """Table of rows where one click selects (DataTable wants a second one)."""
+
+        def on_click(self, event: events.Click) -> None:
+            # Runs before the handler of DataTable, which selects the cell clicked
+            # when the cursor is already on it
+            meta = event.style.meta
+            if "row" in meta and "column" in meta:
+                clicked = Coordinate(meta["row"], meta["column"])
+                if self.is_valid_coordinate(clicked):
+                    self.cursor_coordinate = clicked
+
     class PlotBox(Static):
         """History plot of the points given to plot(); redrawn at its size."""
 
@@ -431,6 +447,7 @@ if TEXTUAL:
         #devices:focus-within, #points-box:focus-within, #results:focus, #log:focus {
             border: round $accent;
         }
+        #points { height: 1fr; display: none; }
         #command { dock: bottom; }
         Screen { layers: default completions; }
         CompletionList {
@@ -464,6 +481,10 @@ if TEXTUAL:
             self.discovering = False  # the discovery done when the dashboard opens
             self.refresh_delay = refresh
             self.selected_device = None
+            self.selected_point = None
+            self._shown_points: t.List[t.Any] = []  # rows of the Points box
+            self._point_rows: t.List[t.Tuple[t.Any, ...]] = []  # and their cells
+            self._reading_points: t.Set[int] = set()  # id() of the points being read
             self.log_handler: t.Optional[_DashboardLogHandler] = None
             # what is running (commands, BAC0 operations): token -> label
             self._activities: t.Dict[int, str] = {}
@@ -494,9 +515,13 @@ if TEXTUAL:
             )
             yield HeaderBar(identity, id="header")
             with Grid():
-                yield DataTable(id="devices", classes="box", cursor_type="row", zebra_stripes=True)
-                with VerticalScroll(id="points-box", classes="box"):
-                    yield Static(id="points")
+                yield ClickTable(id="devices", classes="box", cursor_type="row", zebra_stripes=True)
+                with Vertical(id="points-box", classes="box"):
+                    yield Static(
+                        display.Text("show(dev), or select a registered device in Devices", style="dim"),
+                        id="points-hint",
+                    )
+                    yield ClickTable(id="points", cursor_type="row", zebra_stripes=True)
                 with VerticalScroll(id="tasks-box", classes="box"):
                     yield Static(id="tasks")
                 yield PlotBox(id="plot", classes="box")
@@ -511,6 +536,7 @@ if TEXTUAL:
             devices.border_title = "Devices"
             devices.add_columns("Device ID", "Name", "Address", "Network", "State")
             self.query_one("#points-box").border_title = "Points"
+            self.query_one("#points", DataTable).add_columns(*display.POINT_COLUMNS)
             self.query_one("#tasks-box").border_title = "Tasks"
             self.query_one("#plot").border_title = "History"
             self.query_one("#log").border_title = "BAC0 log"
@@ -660,15 +686,59 @@ if TEXTUAL:
             """Add points to the History box."""
             box = self.query_one(PlotBox)
             for point in points:
-                if point not in box.points:
+                # Not "in": == compares the values of points, and can read them
+                if not any(point is each for each in box.points):
                     box.points.append(point)
             box.redraw()
 
         def unplot(self, *points) -> None:
             """Remove points from the History box (all of them without argument)."""
             box = self.query_one(PlotBox)
-            box.points = [p for p in box.points if points and p not in points]
+            box.points = [p for p in box.points if points and not any(p is each for each in points)]
             box.redraw()
+
+        def select_point(self, point) -> None:
+            """Show the history of a point (alone) and its BACnet properties."""
+            self.selected_point = point
+            self.unplot()
+            self.plot(point)
+            if id(point) not in self._reading_points:
+                self._reading_points.add(id(point))
+                self.run_worker(self.show_properties(point), group="properties")
+
+        async def show_properties(self, point) -> None:
+            """Read the BACnet properties of a point and show them in Results."""
+            name = f"{point.properties.device.properties.name}/{point.properties.name}"
+            known = point.properties.bacnet_properties
+            problem = None
+            token = self.begin(f"Reading the properties of {name}")
+            try:
+                if display.device_state(point.properties.device)[0] == "offline":
+                    problem = "the device is offline"
+                else:
+                    # readMultiple can return nothing when there is no answer
+                    point.properties.bacnet_properties = {}
+                    await point.update_bacnet_properties()
+                    if not point.properties.bacnet_properties:
+                        problem = "no answer"
+            except Exception as error:
+                # The point wraps the error in an Exception without its type
+                cause = error.__context__ or error
+                problem = f"{type(cause).__name__}: {cause}".rstrip(": ")
+            finally:
+                if not point.properties.bacnet_properties:
+                    point.properties.bacnet_properties = known
+                self._reading_points.discard(id(point))
+                self.end(token)
+            if self.selected_point is not point:  # another one selected since
+                return
+            if problem:
+                last = " Last properties read:" if known else ""
+                self.write_result(
+                    display.Text(f"Properties of {name} not read: {problem}.{last}", style="yellow")
+                )
+            if point.properties.bacnet_properties:
+                self.write_result(display.point_properties_table(point))
 
         # --- refresh ------------------------------------------------------------
 
@@ -719,15 +789,36 @@ if TEXTUAL:
             table.border_title = f"Devices ({table.row_count}){searching}"
 
         def refresh_points(self) -> None:
-            box = self.query_one("#points", Static)
             device = self.selected_device
             if device is None:
-                box.update(display.Text("show(dev), or select a registered device in Devices", style="dim"))
                 return
+            self.query_one("#points-hint").display = False
+            table = self.query_one("#points", DataTable)
+            table.display = True
             self.query_one("#points-box").border_title = f"Points of {device.properties.name}"
-            box.update(display.points_table(device.points, title=""))
+            points = list(device.points)
+            rows = [display.point_row(point) for point in points]
+            same = len(points) == len(self._shown_points) and all(
+                new is old for new, old in zip(points, self._shown_points)
+            )
+            if same:
+                # Only the cells that changed: keeps the cursor and the scroll
+                for row, (new, old) in enumerate(zip(rows, self._point_rows)):
+                    for column, (cell, before) in enumerate(zip(new, old)):
+                        if cell != before:
+                            table.update_cell_at(Coordinate(row, column), cell, update_width=True)
+            else:
+                table.clear()
+                for cells in rows:
+                    table.add_row(*cells)
+            self._shown_points = points
+            self._point_rows = rows
 
         def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+            if event.data_table.id == "points":
+                if event.cursor_row < len(self._shown_points):
+                    self.select_point(self._shown_points[event.cursor_row])
+                return
             key = event.row_key.value
             for device in self.bacnet.registered_devices:
                 if str(device.properties.device_id) == key:

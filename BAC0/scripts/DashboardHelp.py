@@ -32,9 +32,11 @@ _BACKGROUND = "Runs in the background: errors are only in the BAC0 log."
 _TOPICS: t.Dict[str, t.List[t.Tuple[str, ...]]] = {
     "Dashboard": [
         ("show(dev)", "Show the points of a device in the Points box",
-         "You can also select a registered device in the Devices box."),
+         "You can also click a registered device in the Devices box. Then click a point (or Enter)\n"
+         "to see its history in the History box and its BACnet properties in Results.",
+         "properties history click"),
         ("plot(dev['ZN-T'])", "Add points to the History box",
-         "Several points: plot(dev['ZN-T'], dev['ZN-SP'])", "graph chart trend"),
+         "Several points: plot(dev['ZN-T'], dev['ZN-SP'])\nA click on a point in the Points box shows its history alone.", "graph chart trend"),
         ("unplot()", "Remove points from the History box",
          "All of them without argument, or unplot(dev['ZN-T'])", "graph chart"),
         ("clear()", "Clear the Results box", "Same as Ctrl+L."),

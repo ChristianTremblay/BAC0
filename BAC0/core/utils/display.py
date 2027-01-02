@@ -15,9 +15,12 @@ When rich is not installed, the objects keep their plain ``repr``.
 
 import logging
 import os
+import re
 import typing as t
 from contextlib import contextmanager
 from datetime import timedelta
+
+from bacpypes3.basetypes import PropertyIdentifier
 
 from .lookfordependency import rich_if_available
 
@@ -307,6 +310,23 @@ def point_line(point) -> "Text":
     return text
 
 
+POINT_COLUMNS = ("Object", "Name", "Value", "Units / State", "Flags", "Description")
+
+
+def point_row(point) -> t.Tuple["Text", ...]:
+    """Cells of a point (see POINT_COLUMNS), with its last known value."""
+    value, units = point._rich_value()
+    value.justify = "right"
+    return (
+        Text(point_object_id(point), style="dim"),
+        Text(str(point.properties.name), style="bold"),
+        value,
+        Text("" if units is None else str(units), style="dim"),
+        point_flags(point),
+        Text(point_description(point), style="dim"),
+    )
+
+
 def points_table(points: t.Sequence, title: t.Optional[str] = None) -> "Table":
     """Table of points with their last known value (no network request)."""
     if title is None:
@@ -323,22 +343,56 @@ def points_table(points: t.Sequence, title: t.Optional[str] = None) -> "Table":
         row_styles=["", "on grey11"],
         expand=False,
     )
-    table.add_column("Object", style="dim", no_wrap=True)
-    table.add_column("Name", style="bold", no_wrap=True)
-    table.add_column("Value", justify="right", no_wrap=True)
-    table.add_column("Units / State", style="dim")
-    table.add_column("Flags", no_wrap=True)
-    table.add_column("Description", style="dim", overflow="fold")
+    obj, name, value, units, flags, description = POINT_COLUMNS
+    table.add_column(obj, no_wrap=True)
+    table.add_column(name, no_wrap=True)
+    table.add_column(value, justify="right", no_wrap=True)
+    table.add_column(units)
+    table.add_column(flags, no_wrap=True)
+    table.add_column(description, overflow="fold")
     for point in points:
-        value, units = point._rich_value()
-        table.add_row(
-            point_object_id(point),
-            str(point.properties.name),
-            value,
-            "" if units is None else str(units),
-            point_flags(point),
-            point_description(point),
-        )
+        table.add_row(*point_row(point))
+    return table
+
+
+def _property_name(prop) -> str:
+    """Name of a property identifier (its number when it is proprietary)."""
+    try:
+        return str(PropertyIdentifier(prop))
+    except (TypeError, ValueError):
+        return str(prop)
+
+
+def _property_text(value) -> str:
+    """
+    Readable text of a property read by BAC0 (the str of a bacpypes3 value): only
+    the priorities in use for a priority array, names alone in a list of enums.
+    """
+    text = str(value)
+    priorities = re.findall(r"<PriorityValue\(([\w-]+)\) (.*?)>(?=, <PriorityValue|\]$)", text)
+    if priorities:
+        used = [f"{i}: {val}" for i, (kind, val) in enumerate(priorities, 1) if kind != "null"]
+        return ", ".join(used) or "all null"
+    return re.sub(r"<\w+: ([^<>]*)>", r"\1", text)
+
+
+def point_properties_table(point) -> "Table":
+    """
+    Table of the BACnet properties of a point already read by BAC0
+    (``await point.update_bacnet_properties()`` reads them).
+    """
+    table = Table(
+        title=f"{point.properties.device.properties.name}/{point.properties.name} "
+        f"({point_object_id(point)})",
+        title_style="bold",
+        title_justify="left",
+        header_style="bold cyan",
+        row_styles=["", "on grey11"],
+    )
+    table.add_column("Property", no_wrap=True)
+    table.add_column("Value", overflow="fold")
+    for prop, value in point.properties.bacnet_properties.items():
+        table.add_row(Text(_property_name(prop)), Text(_property_text(value)))
     return table
 
 

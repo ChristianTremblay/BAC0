@@ -198,6 +198,125 @@ async def test_dashboard():
         assert display.get_console() is display.STDOUT_CONSOLE
 
 
+@pytest.mark.asyncio(loop_scope="session")
+async def test_select_point(monkeypatch):
+    """A click on a device shows its points; on a point, its history and properties."""
+    async with BAC0.start(ip=_ip(), port=47831, localObjName="dashboard_point") as bacnet:
+        dev = FakeDevice(bacnet)
+        dev.properties.network = bacnet
+        zone = dev["ZN-T"]
+        other = NumericPoint(
+            device=dev, pointType="analogValue", pointAddress=2, pointName="ZN-SP[1]", units_state="degreesCelsius"
+        )
+        # Same last value as ZN-T: points must not be compared with ==
+        other._history.timestamp = list(zone._history.timestamp)
+        other._history.value = list(zone._history.value)
+        dev.points.append(other)
+        bacnet.register_device(dev)
+        reads = []
+        answers = []
+
+        async def read_multiple(args, **kwargs):
+            reads.append(args)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(bacnet, "readMultiple", read_multiple)
+        app = DashboardApp(bacnet, {"dev": dev}, refresh=0.1)
+        try:
+            with capture_bac0_output(app):
+                async with app.run_test(size=(160, 48)) as pilot:
+                    await pilot.pause(0.3)
+                    plot = app.query_one(PlotBox)
+                    table = app.query_one("#points")
+                    assert not table.display
+
+                    # One click is enough, in any column (header is the first line)
+                    await pilot.click("#devices", offset=(14, 2))
+                    await pilot.pause(0.2)
+                    assert app.selected_device is dev
+                    assert table.display and table.row_count == 2
+                    assert str(table.get_row_at(1)[1]) == "ZN-SP[1]"
+
+                    answers.append([("21.5", 85), ("degrees-celsius", 117), ("x [y]", 5120)])
+                    await pilot.click("#points", offset=(20, 2))
+                    await pilot.pause(0.3)
+                    assert len(reads) == 1 and reads[0].endswith("analogValue:2 all")
+                    assert len(plot.points) == 1 and plot.points[0] is other
+                    results = "\n".join(_lines(app, "#results"))
+                    assert "FakeDev/ZN-SP[1] (analogValue:2)" in results
+                    assert "present-value" in results and "21.5" in results
+                    assert "5120" in results and "x [y]" in results
+
+                    # A refresh updates the values and keeps the cursor
+                    other._history.timestamp.append(datetime.now().astimezone())
+                    other._history.value.append(33.0)
+                    await pilot.pause(0.3)
+                    assert str(table.get_row_at(1)[2]) == "33.00"
+                    assert table.cursor_row == 1
+                    assert len(reads) == 1  # refreshing reads nothing
+
+                    # Keyboard; the plot is replaced, plot() adds to it
+                    answers.append(RuntimeError("no luck"))
+                    await pilot.press("up", "enter")
+                    await pilot.pause(0.3)
+                    assert len(reads) == 2
+                    assert len(plot.points) == 1 and plot.points[0] is zone
+                    results = " ".join(" ".join(_lines(app, "#results")).split())  # wrapped
+                    assert "ZN-T not read: RuntimeError: no luck" in results
+                    app.plot(other)
+                    assert len(plot.points) == 2
+                    app.unplot(other)
+                    assert len(plot.points) == 1 and plot.points[0] is zone
+
+                    # No answer: what was read before is shown, and kept
+                    app.action_clear_results()
+                    answers.append([])
+                    await pilot.press("down", "enter")
+                    await pilot.pause(0.3)
+                    results = " ".join(_lines(app, "#results"))
+                    assert "no answer" in results and "present-value" in results
+                    assert other.properties.bacnet_properties[85] == "21.5"
+                    assert "ready" in _static(app, "#activity-label")
+
+                    # Offline device: nothing is read
+                    count = len(reads)
+                    monkeypatch.setitem(display._DEVICE_STATES, "FakeDevice", ("offline", "", "yellow"))
+                    await pilot.press("enter")
+                    await pilot.pause(0.3)
+                    assert len(reads) == count
+                    assert "the device is offline" in " ".join(_lines(app, "#results"))
+                    if os.getenv("SHOT"):
+                        app.save_screenshot(os.environ["SHOT"])
+        finally:
+            bacnet.unregister_device(dev)
+
+
+def test_point_tables():
+    from bacpypes3.basetypes import PriorityArray, PriorityValue, PropertyIdentifier
+    from bacpypes3.primitivedata import Null, Real
+    from rich.console import Console
+
+    point = FakeDevice(None)["ZN-T"]
+    unused = [PriorityValue(null=Null(()))] * 15
+    point.properties.bacnet_properties = {
+        87: str(PriorityArray([*unused, PriorityValue(real=Real(3.5))])),
+        371: str([PropertyIdentifier(85), PropertyIdentifier(77)]),
+        28: "a <b> [c]",
+    }
+    console = Console(width=120)
+    with console.capture() as capture:
+        console.print(display.points_table([point]), display.point_properties_table(point))
+    text = capture.get()
+    assert "20.90" in text and "degreesCelsius" in text and "Zone Temperature" in text
+    assert "priority-array" in text and "16: 3.5" in text and "null" not in text
+    assert "[present-value, object-name]" in text
+    assert "a <b> [c]" in text
+    assert display._property_text(str(PriorityArray([*unused, unused[0]]))) == "all null"
+
+
 def test_history_plot_has_label_and_times():
     dev = FakeDevice(None)
     text = display.history_plot([dev["ZN-T"]], 80, 20).plain
