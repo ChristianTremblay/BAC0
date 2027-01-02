@@ -129,6 +129,7 @@ class Point:
         self._cache: t.Dict[str, t.Tuple[t.Optional[datetime], t.Any]] = {
             "_previous_read": (None, None)
         }
+        self._update_task: t.Optional[asyncio.Task] = None
 
     @property
     async def value(self):
@@ -710,17 +711,21 @@ class Point:
                 self.tags.append((tag_id, tag_value))
 
     async def _update_value(self):
-        await asyncio.wait_for(self.value, timeout=1.0)
+        try:
+            await asyncio.wait_for(self.value, timeout=1.0)
+        except Exception as e:
+            self.log(f"Error updating value : {e!r}", level="error")
 
     def _update_value_if_required(self):
         value_too_old = (
             self._history.timestamp[-1]
-            > datetime.now().astimezone() - Point._cache_delta
+            < datetime.now().astimezone() - Point._cache_delta
         )
-        if value_too_old:
+        already_updating = self._update_task and not self._update_task.done()
+        if value_too_old and not already_updating:
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(self._update_value())
+                self._update_task = loop.create_task(self._update_value())
             except Exception as e:
                 self.log(f"Error updating value : {e}", level="error")
                 return self.lastValue
