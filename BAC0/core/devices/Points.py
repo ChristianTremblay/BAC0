@@ -81,6 +81,8 @@ class Point:
     """
 
     _cache_delta = timedelta(seconds=5)
+    # A polled value is too old after this many polling delays (a poll was missed)
+    _missed_poll_factor = 1.5
 
     def __init__(
         self,
@@ -716,11 +718,36 @@ class Point:
         except Exception as e:
             self.log(f"Error updating value : {e!r}", level="error")
 
-    def _update_value_if_required(self):
-        value_too_old = (
-            self._history.timestamp[-1]
-            < datetime.now().astimezone() - Point._cache_delta
+    def _polling_delay(self) -> t.Optional[float]:
+        """
+        Delay (seconds) of the running polling task that reads this point: its own
+        or the one of its device, the shortest if both run. None if not polled.
+        """
+        delays = []
+        for owner in (self, self.properties.device):
+            polling = getattr(owner, "_polling_task", None)
+            if polling is None or polling.task is None or not polling.running:
+                continue
+            if not polling.task.done:
+                delays.append(polling.task.delay)
+        return min(delays) if delays else None
+
+    def _max_value_age(self) -> timedelta:
+        """
+        Age after which a comparison starts a background read. When the point is
+        polled, trust the polling so comparisons don't add traffic between polls.
+        """
+        delay = self._polling_delay()
+        if delay is None:
+            return Point._cache_delta
+        return max(
+            Point._cache_delta, timedelta(seconds=delay * Point._missed_poll_factor)
         )
+
+    def _update_value_if_required(self):
+        max_age = self._max_value_age()
+        age = datetime.now().astimezone() - self._history.timestamp[-1]
+        value_too_old = age > max_age
         already_updating = self._update_task and not self._update_task.done()
         if value_too_old and not already_updating:
             try:
@@ -729,11 +756,10 @@ class Point:
             except Exception as e:
                 self.log(f"Error updating value : {e}", level="error")
                 return self.lastValue
-        if datetime.now().astimezone() - self._history.timestamp[-1] > timedelta(
-            seconds=60
-        ):
+        warning_age = max(timedelta(seconds=60), max_age)
+        if age > warning_age:
             self.log(
-                f"Last known value {self._history.value[-1]} with timestamp of {self._history.timestamp[-1]}, older than 10sec {datetime.now().astimezone()}. Consider using dev['point'].lastValue if you trust polling of device of manage a up to date read in asynchronous side of your app for better precision",
+                f"Last known value {self._history.value[-1]} with timestamp of {self._history.timestamp[-1]}, older than {warning_age.total_seconds():.0f}sec {datetime.now().astimezone()}. Consider using dev['point'].lastValue if you trust polling of device of manage a up to date read in asynchronous side of your app for better precision",
                 level="warning",
             )
         return self.lastValue

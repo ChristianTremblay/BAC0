@@ -168,11 +168,19 @@ For binary and multistate points, ``await point.boolValue`` and ``await point.en
 the value as a boolean or as the state text.
 
 Numeric, binary and multistate points can be compared directly. The comparison uses the
-last value (and starts a background read if it is more than 5 seconds old) ::
+last value, and starts a background read if that value is too old. The next comparison
+uses the new value ::
 
     assert mycontroller['ZN-T'] > 18
     assert mycontroller['SF-C'] == True
     assert mycontroller['OCC'] == 'Occupied'
+
+A value is too old after:
+
+* 1.5 times the polling delay (never less than 5 seconds) if the point or its device is
+  polled, ex. 15 seconds when polling every 10 seconds. Comparisons add no traffic between
+  polls, unless a poll was missed.
+* 5 seconds if the point is not polled (ex. ``poll=0``).
 
 
 Writing to Points
